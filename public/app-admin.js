@@ -1,0 +1,81 @@
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = n => n.toLocaleString('he-IL') + ' ₪';
+const STATUS = { new: 'התקבלה', preparing: 'בהכנה', ready: 'מוכנה', delivered: 'נמסרה', cancelled: 'בוטלה' };
+const PAYST = { unpaid: 'ממתין לתשלום', claimed: 'הלקוח אומר ששילם', paid: 'שולם ✓', cash: 'מזומן' };
+const fmt = t => new Date(t).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' });
+const PAY = { bit: 'ביט', paybox: 'פייבוקס', cash: 'מזומן' };
+async function api(path, opts = {}) {
+  const t = localStorage.getItem('token');
+  const r = await fetch('/api' + path, { method: opts.method || 'GET', headers: { 'Content-Type': 'application/json', ...(t && { Authorization: 'Bearer ' + t }) }, body: opts.body && JSON.stringify(opts.body) });
+  const d = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(d.error || 'שגיאה'), { status: r.status }); return d;
+}
+document.addEventListener('click', e => { if (e.target.matches('[data-close]')) e.target.closest('dialog').close(); });
+let tab = 'orders', editing = null;
+
+async function boot() {
+  try { const { user } = await api('/me'); if (user.role !== 'admin') throw 0; $('#who').textContent = user.name; $('#gate').hidden = true; $('#panel').hidden = false; show(); }
+  catch { $('#gate').hidden = false; $('#panel').hidden = true; }
+}
+$('#loginForm').onsubmit = async e => {
+  e.preventDefault();
+  try { const r = await api('/login', { method: 'POST', body: { email: $('#e').value, password: $('#p').value } }); localStorage.setItem('token', r.token); boot(); }
+  catch (er) { $('#err').textContent = er.message; }
+};
+document.querySelector('.tabs').onclick = e => { const t = e.target.dataset.tab; if (!t) return; tab = t; document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t)); show(); };
+const show = () => ({ orders, products, users }[tab])();
+
+async function orders() {
+  const { orders: os } = await api('/orders');
+  const open = os.filter(o => !['delivered', 'cancelled'].includes(o.status)), unpaid = os.filter(o => ['unpaid', 'claimed'].includes(o.payStatus) && o.status !== 'cancelled');
+  $('#view').innerHTML = `<div class="stats"><div>${open.length}<small>הזמנות פתוחות</small></div><div>${unpaid.length}<small>ממתינות לתשלום/אישור</small></div>
+    <div>${money(os.filter(o => o.payStatus === 'paid').reduce((s, o) => s + o.total, 0))}<small>שולם עד היום</small></div></div>
+    <div class="tbl"><table><tr><th>הזמנה</th><th>לקוח</th><th>פריטים</th><th>סכום</th><th>תשלום</th><th>סטטוס</th></tr>${os.map(o => `<tr>
+      <td><b>${o.id}</b><br><small>הוזמן ${fmt(o.created)}</small></td>
+      <td>${esc(o.name)}<br><small><a href="tel:${esc(o.phone)}">${esc(o.phone)}</a><br>${o.delivery ? 'משלוח: ' + esc(o.address) : 'איסוף'}</small>${o.notes ? `<br><small>הערה: ${esc(o.notes)}</small>` : ''}</td>
+      <td>${o.items.map(i => `${esc(i.name)} (${esc(i.variant)}) ×${i.qty}`).join('<br>')}</td>
+      <td>${money(o.total)}</td>
+      <td>${PAY[o.payment]}<br><b>${PAYST[o.payStatus]}</b>${o.claimedAt ? `<br><small>דווח ${fmt(o.claimedAt)}</small>` : ''}${o.paidAt ? `<br><small>אושר ${fmt(o.paidAt)}</small>` : ''}<br>
+        ${o.payment === 'cash' ? '' : o.payStatus === 'paid' ? `<button class="btn small" data-ps="${o.id}" data-v="unpaid">ביטול אישור</button>` : `<button class="btn small solid" data-ps="${o.id}" data-v="paid">אשר תשלום</button>`}</td>
+      <td><select data-st="${o.id}" aria-label="סטטוס">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${o.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan=6>אין הזמנות עדיין.</td></tr>'}</table></div>`;
+}
+async function products() {
+  const { products: ps } = await api('/admin/products'); window._ps = ps;
+  $('#view').innerHTML = `<button class="btn solid" data-edit="">+ מוצר חדש</button><div class="tbl" style="margin-top:14px"><table><tr><th>שם</th><th>גדלים</th><th>מצב</th><th></th></tr>${ps.map(p => `<tr>
+    <td><b>${esc(p.name)}</b><br><small>${p.grams} גרם</small></td><td>${p.variants.map(v => `${esc(v.label)} ${money(v.price)}`).join('<br>')}</td>
+    <td>${p.active ? 'מוצג' : 'מוסתר'}</td><td><button class="btn small" data-edit="${p.id}">עריכה</button> <button class="btn small danger" data-del="${p.id}">מחיקה</button></td></tr>`).join('')}</table></div>`;
+}
+async function users() {
+  const { users: us } = await api('/admin/users');
+  $('#view').innerHTML = `<div class="tbl"><table><tr><th>שם</th><th>קשר</th><th>הזמנות</th><th>תפקיד</th><th></th></tr>${us.map(u => `<tr>
+    <td>${esc(u.name)}<br><small>נרשם ${new Date(u.created).toLocaleDateString('he-IL')}</small></td><td>${esc(u.email)}<br><small>${esc(u.phone)}</small></td><td>${u.orders}</td>
+    <td>${u.role === 'admin' ? 'מנהל' : 'לקוח'}</td><td><button class="btn small" data-role="${u.id}" data-v="${u.role === 'admin' ? 'customer' : 'admin'}">${u.role === 'admin' ? 'הסר ניהול' : 'הפוך למנהל'}</button>
+    <button class="btn small ${u.disabled ? '' : 'danger'}" data-block="${u.id}" data-v="${!u.disabled}">${u.disabled ? 'שחרור' : 'חסימה'}</button></td></tr>`).join('')}</table></div>`;
+}
+$('#view').addEventListener('click', async e => {
+  const d = e.target.dataset; try {
+    if (d.ps) await api('/orders/' + d.ps, { method: 'PATCH', body: { payStatus: d.v } });
+    else if (d.role) await api('/admin/users/' + d.role, { method: 'PATCH', body: { role: d.v } });
+    else if (d.block) await api('/admin/users/' + d.block, { method: 'PATCH', body: { disabled: d.v === 'true' } });
+    else if (d.del) { if (confirm('למחוק את המוצר?')) await api('/admin/products/' + d.del, { method: 'DELETE' }); else return; }
+    else if (d.edit !== undefined) return openProduct(d.edit);
+    else return; show();
+  } catch (er) { alert(er.message); }
+});
+$('#view').addEventListener('change', async e => { if (e.target.dataset.st) { try { await api('/orders/' + e.target.dataset.st, { method: 'PATCH', body: { status: e.target.value } }); show(); } catch (er) { alert(er.message); } } });
+
+const vRow = (v = { label: '', price: '' }) => `<div class="vrow"><input placeholder="למשל: מגש 6" value="${esc(v.label)}" aria-label="שם גודל"><input type="number" min="0" placeholder="מחיר" value="${esc(v.price)}" aria-label="מחיר"><button type="button" class="btn small danger" data-rm aria-label="הסרה">×</button></div>`;
+function openProduct(id) {
+  const p = window._ps.find(x => x.id === id) || { name: '', desc: '', grams: 250, active: true, variants: [{ label: '', price: '' }] }; editing = id || null;
+  $('#pTitle').textContent = id ? 'עריכת מוצר' : 'מוצר חדש'; $('#pName').value = p.name; $('#pDesc').value = p.desc; $('#pGrams').value = p.grams; $('#pActive').checked = p.active;
+  $('#vRows').innerHTML = p.variants.map(vRow).join(''); $('#pErr').textContent = ''; $('#pDlg').showModal();
+}
+$('#addV').onclick = () => $('#vRows').insertAdjacentHTML('beforeend', vRow());
+$('#vRows').onclick = e => e.target.dataset.rm !== undefined && e.target.closest('.vrow').remove();
+$('#pForm').onsubmit = async e => {
+  e.preventDefault();
+  const variants = [...document.querySelectorAll('.vrow')].map(r => ({ label: r.children[0].value, price: r.children[1].value }));
+  try { await api(editing ? '/admin/products/' + editing : '/admin/products', { method: editing ? 'PUT' : 'POST', body: { name: $('#pName').value, desc: $('#pDesc').value, grams: $('#pGrams').value, active: $('#pActive').checked, variants } });
+    $('#pDlg').close(); show(); } catch (er) { $('#pErr').textContent = er.message; }
+};
+boot();

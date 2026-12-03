@@ -1,0 +1,158 @@
+// שרת ללא תלויות חיצוניות: node server.js
+const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+
+// טעינת .env פשוטה
+try { fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split('\n').forEach(l => {
+  const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/); if (m && !(m[1] in process.env)) process.env[m[1]] = m[2];
+}); } catch {}
+
+const PORT = process.env.PORT || 3000;
+const DB_FILE = path.join(process.env.DATA_DIR || path.join(__dirname, 'data'), 'db.json');
+const PUB = path.join(__dirname, 'public');
+const uid = () => crypto.randomBytes(5).toString('hex');
+
+const seedProducts = [
+  { id: 'classic',  name: 'בצק קלאסי', desc: 'התפחה של 24 שעות. אלסטי, קל לפתיחה, יוצא פריך מבחוץ ורך מבפנים.', grams: 250, active: true,
+    variants: [{ label: 'כדור בודד', price: 9 }, { label: 'מגש 6 כדורים', price: 48 }, { label: 'קרטון 24', price: 168 }] },
+  { id: 'sourdough', name: 'בצק מחמצת', desc: 'מחמצת חיה בת שלוש שנים. טעם עמוק, קרום מבעבע, מתאים לתנור ביתי חם.', grams: 270, active: true,
+    variants: [{ label: 'כדור בודד', price: 13 }, { label: 'מגש 6 כדורים', price: 72 }, { label: 'קרטון 24', price: 252 }] },
+  { id: 'pan', name: 'בצק עבה למגש', desc: 'בצק הידרציה גבוהה ליצירת פיצה מגש בסגנון דטרויט ורומאית.', grams: 400, active: true,
+    variants: [{ label: 'יחידה', price: 15 }, { label: 'מגש 4', price: 54 }, { label: 'קרטון 12', price: 150 }] },
+  { id: 'wholewheat', name: 'בצק מלא', desc: 'קמח מלא וקמח כוסמין. ארומטי, מזין, לאנשים שאוהבים טעם של חיטה.', grams: 250, active: true,
+    variants: [{ label: 'כדור בודד', price: 11 }, { label: 'מגש 6 כדורים', price: 60 }] },
+  { id: 'gf', name: 'בצק ללא גלוטן', desc: 'מיוצר בנפרד, בלי קמח חיטה. מתקבל בצק שאפשר למתוח ביד.', grams: 220, active: true,
+    variants: [{ label: 'כדור בודד', price: 18 }, { label: 'מגש 4 כדורים', price: 64 }] },
+  { id: 'frozen', name: 'בצק קפוא לאחסון', desc: 'נשמר חודשיים במקפיא. מפשירים ביום לפני האפייה. מושלם לעסקים קטנים.', grams: 250, active: true,
+    variants: [{ label: 'שק 10 כדורים', price: 70 }, { label: 'שק 40 כדורים', price: 240 }] },
+];
+
+function loadDb() {
+  fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
+  if (fs.existsSync(DB_FILE)) return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  const db = { users: [], orders: [], products: seedProducts, sessions: {} };
+  const pw = process.env.ADMIN_PASSWORD || crypto.randomBytes(6).toString('hex');
+  db.users.push({ id: uid(), name: 'מנהל', email: (process.env.ADMIN_EMAIL || 'admin@local').toLowerCase(), phone: '',
+    role: 'admin', pass: hash(pw), created: Date.now(), disabled: false });
+  console.log(`\n  משתמש מנהל נוצר:\n  אימייל: ${db.users[0].email}\n  סיסמה:  ${pw}\n`);
+  fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+  return db;
+}
+function hash(p) { const s = crypto.randomBytes(16).toString('hex'); return s + ':' + crypto.scryptSync(p, s, 32).toString('hex'); }
+function check(p, h) { const [s, k] = h.split(':'); const a = Buffer.from(k, 'hex'), b = crypto.scryptSync(p, s, 32); return a.length === b.length && crypto.timingSafeEqual(a, b); }
+let db = loadDb();
+const save = () => fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+
+const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
+const readBody = req => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > 1e6) { no(new Error('big')); req.destroy(); } }); req.on('end', () => ok(b)); });
+const pubUser = u => ({ id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, created: u.created, disabled: u.disabled });
+const authUser = req => { const t = (req.headers.authorization || '').replace('Bearer ', ''); const s = db.sessions[t]; const u = s && db.users.find(x => x.id === s); return u && !u.disabled ? u : null; };
+const clean = (s, n = 200) => String(s ?? '').trim().slice(0, n);
+const fails = {};
+const limited = req => { const k = req.socket.remoteAddress, f = fails[k]; return f && f.n >= 8 && Date.now() - f.t < 600000; };
+const bump = req => { const k = req.socket.remoteAddress; fails[k] = { n: (fails[k]?.n || 0) + 1, t: Date.now() }; };
+const STATUSES = ['new', 'preparing', 'ready', 'delivered', 'cancelled'];
+
+const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+
+async function api(req, res, url) {
+  const route = req.method + ' ' + url.pathname;
+  const user = authUser(req);
+  const need = role => { if (!user) { send(res, 401, { error: 'יש להתחבר' }); return false; } if (role && user.role !== role) { send(res, 403, { error: 'אין הרשאה' }); return false; } return true; };
+
+  if (route === 'GET /api/menu') return send(res, 200, { products: db.products.filter(p => p.active), pay: { bitPhone: process.env.BIT_PHONE || '', payboxLink: process.env.PAYBOX_LINK || '', inviteRequired: !!process.env.INVITE_CODE } });
+
+  const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? JSON.parse((await readBody(req)) || '{}') : {};
+
+  if (route === 'POST /api/register') {
+    if (process.env.INVITE_CODE && clean(body.invite) !== process.env.INVITE_CODE) { if (limited(req)) return send(res, 429, { error: 'יותר מדי ניסיונות, נסו שוב בעוד כמה דקות' }); bump(req); return send(res, 403, { error: 'קוד הזמנה שגוי' }); }
+    const email = clean(body.email).toLowerCase(), name = clean(body.name, 80);
+    if (!name || !/^\S+@\S+\.\S+$/.test(email) || String(body.password || '').length < 6) return send(res, 400, { error: 'שם, אימייל וסיסמה (6 תווים ומעלה) נדרשים' });
+    if (db.users.some(u => u.email === email)) return send(res, 409, { error: 'האימייל כבר רשום' });
+    const u = { id: uid(), name, email, phone: clean(body.phone, 20), role: 'customer', pass: hash(body.password), created: Date.now(), disabled: false };
+    db.users.push(u); const t = crypto.randomBytes(24).toString('hex'); db.sessions[t] = u.id; save();
+    return send(res, 201, { token: t, user: pubUser(u) });
+  }
+  if (route === 'POST /api/login') {
+    if (limited(req)) return send(res, 429, { error: 'יותר מדי ניסיונות, נסו שוב בעוד כמה דקות' });
+    const u = db.users.find(x => x.email === clean(body.email).toLowerCase());
+    if (!u || u.disabled || !check(String(body.password || ''), u.pass)) { bump(req); return send(res, 401, { error: 'אימייל או סיסמה שגויים' }); }
+    const t = crypto.randomBytes(24).toString('hex'); db.sessions[t] = u.id; save();
+    return send(res, 200, { token: t, user: pubUser(u) });
+  }
+  if (route === 'GET /api/me') return need() && send(res, 200, { user: pubUser(user) });
+
+  if (route === 'POST /api/orders') {
+    if (!need()) return;
+    const items = (Array.isArray(body.items) ? body.items : []).map(i => {
+      const p = db.products.find(x => x.id === i.productId && x.active); const v = p && p.variants[i.variant];
+      const qty = Math.max(1, Math.min(500, parseInt(i.qty) || 1));
+      return v && { productId: p.id, name: p.name, variant: v.label, price: v.price, qty };
+    }).filter(Boolean);
+    if (!items.length) return send(res, 400, { error: 'הסל ריק' });
+    const method = ['bit', 'paybox', 'cash'].includes(body.payment) ? body.payment : 'cash';
+    const delivery = body.delivery === 'delivery';
+    const name = clean(body.name, 80), phone = clean(body.phone, 20), address = clean(body.address, 200);
+    if (!name || !phone || (delivery && !address)) return send(res, 400, { error: 'נא למלא שם, טלפון וכתובת למשלוח' });
+    const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0);
+    const shipping = delivery && subtotal < 200 ? 25 : 0;
+    const order = { id: 'B' + String(db.orders.length + 1001), userId: user.id, name, phone, address: delivery ? address : '',
+      delivery, notes: clean(body.notes, 300), items, subtotal, shipping, total: subtotal + shipping, payment: method, payStatus: method === 'cash' ? 'cash' : 'unpaid', status: 'new', created: Date.now() };
+    db.orders.push(order); save();
+    return send(res, 201, { order });
+  }
+  const claim = url.pathname.match(/^\/api\/orders\/(\w+)\/claim$/);
+  if (claim && req.method === 'POST') {
+    if (!need()) return; const o = db.orders.find(x => x.id === claim[1] && x.userId === user.id);
+    if (!o) return send(res, 404, { error: 'לא נמצא' });
+    if (o.payStatus === 'unpaid') { o.payStatus = 'claimed'; o.claimedAt = Date.now(); save(); }
+    return send(res, 200, { order: o });
+  }
+  if (route === 'GET /api/orders') {
+    if (!need()) return;
+    return send(res, 200, { orders: db.orders.filter(o => user.role === 'admin' || o.userId === user.id).sort((a, b) => b.created - a.created) });
+  }
+  const ord = url.pathname.match(/^\/api\/orders\/(\w+)$/);
+  if (ord && req.method === 'PATCH') {
+    if (!need('admin')) return; const o = db.orders.find(x => x.id === ord[1]); if (!o) return send(res, 404, { error: 'לא נמצא' });
+    if (STATUSES.includes(body.status)) o.status = body.status;
+    if (['unpaid', 'claimed', 'paid', 'cash'].includes(body.payStatus)) { o.payStatus = body.payStatus; o.paidAt = body.payStatus === 'paid' ? Date.now() : null; }
+    save(); return send(res, 200, { order: o });
+  }
+
+  // ניהול מוצרים
+  if (route === 'GET /api/admin/products') return need('admin') && send(res, 200, { products: db.products });
+  if (route === 'POST /api/admin/products' || (req.method === 'PUT' && /^\/api\/admin\/products\//.test(url.pathname))) {
+    if (!need('admin')) return;
+    const variants = (Array.isArray(body.variants) ? body.variants : []).map(v => ({ label: clean(v.label, 40), price: Math.max(0, Number(v.price) || 0) })).filter(v => v.label);
+    if (!clean(body.name) || !variants.length) return send(res, 400, { error: 'שם ולפחות גודל אחד נדרשים' });
+    const fields = { name: clean(body.name, 60), desc: clean(body.desc, 300), grams: Number(body.grams) || 0, active: body.active !== false, variants };
+    if (req.method === 'POST') { const p = { id: uid(), ...fields }; db.products.push(p); save(); return send(res, 201, { product: p }); }
+    const p = db.products.find(x => x.id === url.pathname.split('/').pop()); if (!p) return send(res, 404, { error: 'לא נמצא' });
+    Object.assign(p, fields); save(); return send(res, 200, { product: p });
+  }
+  if (req.method === 'DELETE' && /^\/api\/admin\/products\//.test(url.pathname)) {
+    if (!need('admin')) return; db.products = db.products.filter(x => x.id !== url.pathname.split('/').pop()); save(); return send(res, 200, { ok: true });
+  }
+
+  // ניהול משתמשים
+  if (route === 'GET /api/admin/users') return need('admin') && send(res, 200, { users: db.users.map(u => ({ ...pubUser(u), orders: db.orders.filter(o => o.userId === u.id).length })) });
+  const um = url.pathname.match(/^\/api\/admin\/users\/(\w+)$/);
+  if (um && req.method === 'PATCH') {
+    if (!need('admin')) return; const u = db.users.find(x => x.id === um[1]); if (!u) return send(res, 404, { error: 'לא נמצא' });
+    if (u.id === user.id && (body.disabled || body.role === 'customer')) return send(res, 400, { error: 'אי אפשר לחסום או להוריד הרשאה לעצמך' });
+    if (typeof body.disabled === 'boolean') u.disabled = body.disabled;
+    if (['admin', 'customer'].includes(body.role)) u.role = body.role;
+    save(); return send(res, 200, { user: pubUser(u) });
+  }
+  send(res, 404, { error: 'לא נמצא' });
+}
+
+http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  try {
+    if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+    let f = path.normalize(path.join(PUB, url.pathname === '/' ? 'index.html' : url.pathname));
+    if (!f.startsWith(PUB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('404'); }
+    res.writeHead(200, { 'Content-Type': mime[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res);
+  } catch (e) { console.error(e); send(res, 500, { error: 'שגיאת שרת' }); }
+}).listen(PORT, () => console.log(`  אתר הבצקים רץ על http://localhost:${PORT}  (ניהול: /admin.html)`));

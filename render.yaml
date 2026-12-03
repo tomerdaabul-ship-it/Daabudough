@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: pizza-dough-site
+    runtime: node
+    plan: starter
+    buildCommand: echo ok
+    startCommand: node server.js
+    healthCheckPath: /api/menu
+    disk: { name: data, mountPath: /var/data, sizeGB: 1 }
+    envVars:
+      - { key: DATA_DIR, value: /var/data }
+      - { key: ADMIN_EMAIL, sync: false }
+      - { key: ADMIN_PASSWORD, sync: false }
+      - { key: INVITE_CODE, sync: false }
+      - { key: BIT_PHONE, sync: false }
+      - { key: PAYBOX_LINK, sync: false }

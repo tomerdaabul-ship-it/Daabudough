@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>בצק לפיצה — מכינים בצק, אתם אופים</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="hero-band"><div class="wrap">
+  <header class="top">
+    <a class="logo" href="/">בצק.לפיצה</a>
+    <nav class="top"><span id="authArea"></span><button class="btn solid" id="cartBtn">הסל (<span id="cartCount">0</span>)</button></nav>
+  </header>
+  <section class="hero">
+    <div>
+      <h1>בצק טרי.<br>אתם אופים.</h1>
+      <p>כדורי בצק שהתפחו 24 שעות, מוכנים לפתיחה. לארוחה בבית או לקרטון שלם למסעדה.</p>
+      <a class="btn solid" href="#menu">לבחירת בצק</a>
+    </div>
+    <div class="scene" aria-hidden="true">
+      <svg viewBox="0 0 500 450">
+        <defs><radialGradient id="g" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="#FFFDF4"/><stop offset=".6" stop-color="#F1E6C8"/><stop offset="1" stop-color="#D9C79C"/></radialGradient></defs>
+        <ellipse cx="250" cy="395" rx="230" ry="26" fill="#13213B" opacity=".25"/>
+        <g class="b b1"><ellipse cx="150" cy="280" rx="125" ry="112" fill="url(#g)"/></g>
+        <g class="b b2"><ellipse cx="340" cy="262" rx="130" ry="118" fill="url(#g)"/></g>
+        <g class="b b3"><ellipse cx="250" cy="165" rx="120" ry="108" fill="url(#g)"/></g>
+        <g fill="#fff" opacity=".8"><circle cx="90" cy="410" r="3"/><circle cx="400" cy="400" r="4"/><circle cx="450" cy="150" r="3"/><circle cx="60" cy="140" r="4"/><circle cx="215" cy="30" r="3"/></g>
+      </svg>
+      <div class="stamp"><div>24<small>שעות התפחה</small></div></div>
+    </div>
+  </section>
+</div></div>
+<div class="wrap">
+  <section class="menu" id="menu">
+    <div class="menu-head"><h2>מה אופים היום?</h2><p>בכל סוג בוחרים גודל מארז. ככל שהמארז גדול יותר, הכדור זול יותר.</p></div>
+    <div class="list" id="list"></div>
+  </section>
+  <section class="how">
+    <div><h3>מזמינים עד 18:00</h3><p>הזמנה שנכנסת עד הערב מוכנה למחרת בבוקר.</p></div>
+    <div><h3>איסוף או משלוח</h3><p>משלוח 25 ₪, ובהזמנה מעל 200 ₪ הוא בחינם.</p></div>
+    <div><h3>ביט, פייבוקס או מזומן</h3><p>משלמים מהנייד בשניות, בלי כרטיס אשראי.</p></div>
+  </section>
+</div>
+<footer><div class="wrap"><b>בצק.לפיצה</b>הזמנות עסקיות במחירי סיטונאי: כתבו לנו בשדה ההערות בהזמנה.</div></footer>
+
+<aside class="drawer" id="drawer" aria-label="סל קניות">
+  <h2>הסל שלך</h2>
+  <div id="cartLines"></div>
+  <div class="total"><span>סה״כ</span><span id="cartTotal">0 ₪</span></div>
+  <button class="btn solid" id="checkoutBtn">להזמנה</button>
+  <button class="link" id="closeCart">המשך קנייה</button>
+</aside>
+
+<dialog id="checkout"><form id="orderForm">
+  <h2>פרטי הזמנה</h2>
+  <label for="oName">שם</label><input id="oName" required>
+  <label for="oPhone">טלפון</label><input id="oPhone" type="tel" required>
+  <label>קבלה</label>
+  <div class="seg"><label><input type="radio" name="delivery" value="pickup" checked>איסוף עצמי</label><label><input type="radio" name="delivery" value="delivery">משלוח</label></div>
+  <div id="addrBox" hidden><label for="oAddr">כתובת</label><input id="oAddr"></div>
+  <label>תשלום</label>
+  <div class="seg"><label><input type="radio" name="payment" value="bit" checked>ביט</label><label><input type="radio" name="payment" value="paybox">פייבוקס</label><label><input type="radio" name="payment" value="cash">מזומן</label></div>
+  <p class="note" id="demoNote"></p>
+  <label for="oNotes">הערות</label><textarea id="oNotes" rows="2"></textarea>
+  <div class="total"><span>לתשלום</span><span id="oTotal"></span></div>
+  <div class="err" id="oErr" role="alert"></div>
+  <button class="btn solid" id="oSubmit">שליחת הזמנה</button>
+  <button class="link" type="button" data-close>ביטול</button>
+</form></dialog>
+
+<dialog id="authDlg"><form id="authForm">
+  <h2 id="authTitle">התחברות</h2>
+  <div id="regFields" hidden><label for="aName">שם</label><input id="aName"><label for="aPhone">טלפון</label><input id="aPhone" type="tel"></div>
+  <div id="regInvite" hidden><label for="aInvite">קוד הזמנה</label><input id="aInvite"></div>
+  <label for="aEmail">אימייל</label><input id="aEmail" type="email" required>
+  <label for="aPass">סיסמה</label><input id="aPass" type="password" required minlength="6">
+  <div class="err" id="aErr" role="alert"></div>
+  <button class="btn solid" id="aSubmit">כניסה</button>
+  <button class="link" type="button" id="authSwitch">אין לך חשבון? הרשמה</button>
+  <button class="link" type="button" data-close>סגירה</button>
+</form></dialog>
+
+<dialog id="ordersDlg" style="max-width:560px"><h2>ההזמנות שלי</h2><div id="myOrders"></div><button class="link" data-close>סגירה</button></dialog>
+<dialog id="doneDlg"><h2 id="doneTitle"></h2><p id="doneText" style="margin:12px 0 18px"></p><div id="doneActions"></div><button class="link" data-close>סגירה</button></dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ניהול — בצק לפיצה</title>
+
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top"><a class="logo" href="/">בצק<b>.</b>לפיצה · ניהול</a><span id="who"></span></header>
+  <div id="gate" hidden>
+    <form id="loginForm" style="max-width:340px;margin:60px auto">
+      <h2>כניסת מנהל</h2>
+      <label for="e">אימייל</label><input id="e" type="email" required>
+      <label for="p">סיסמה</label><input id="p" type="password" required>
+      <div class="err" id="err" role="alert"></div><button class="btn solid">כניסה</button>
+    </form>
+  </div>
+  <main id="panel" hidden>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="orders" aria-selected="true">הזמנות</button>
+      <button role="tab" data-tab="products" aria-selected="false">תפריט</button>
+      <button role="tab" data-tab="users" aria-selected="false">משתמשים</button>
+    </div>
+    <div id="view"></div>
+  </main>
+</div>
+<dialog id="pDlg"><form id="pForm">
+  <h2 id="pTitle">מוצר</h2>
+  <label for="pName">שם</label><input id="pName" required>
+  <label for="pDesc">תיאור</label><textarea id="pDesc" rows="2"></textarea>
+  <label for="pGrams">גרם לכדור</label><input id="pGrams" type="number" min="0">
+  <label>גדלים ומחירים</label><div id="vRows"></div>
+  <button type="button" class="btn small" id="addV">+ גודל</button>
+  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="pActive" style="width:auto"> מוצג באתר</label>
+  <div class="err" id="pErr"></div>
+  <button class="btn solid">שמירה</button> <button class="link" type="button" data-close>ביטול</button>
+</form></dialog>
+<script src="app-admin.js"></script>
+</body>
+</html>
