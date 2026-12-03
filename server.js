@@ -26,21 +26,37 @@ const seedProducts = [
     variants: [{ label: 'שק 10 כדורים', price: 70 }, { label: 'שק 40 כדורים', price: 240 }] },
 ];
 
-function loadDb() {
-  fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
-  if (fs.existsSync(DB_FILE)) return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+// אחסון: אם מוגדר DATABASE_URL (Postgres, למשל Neon) הנתונים נשמרים שם. אחרת בקובץ מקומי.
+const pool = process.env.DATABASE_URL ? new (require('pg').Pool)({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 3 }) : null;
+
+async function loadDb() {
+  if (pool) {
+    await pool.query('create table if not exists kv (k text primary key, v jsonb not null)');
+    const r = await pool.query("select v from kv where k = 'db'");
+    if (r.rows[0]) return r.rows[0].v;
+  } else {
+    fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
+    if (fs.existsSync(DB_FILE)) return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  }
   const db = { users: [], orders: [], products: seedProducts, sessions: {} };
   const pw = process.env.ADMIN_PASSWORD || crypto.randomBytes(6).toString('hex');
   db.users.push({ id: uid(), name: 'מנהל', email: (process.env.ADMIN_EMAIL || 'admin@local').toLowerCase(), phone: '',
     role: 'admin', pass: hash(pw), created: Date.now(), disabled: false });
-  console.log(`\n  משתמש מנהל נוצר:\n  אימייל: ${db.users[0].email}\n  סיסמה:  ${pw}\n`);
-  fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+  console.log(`\n  משתמש מנהל נוצר:\n  אימייל: ${db.users[0].email}\n  סיסמה:  ${process.env.ADMIN_PASSWORD ? '(כפי שהוגדרה ב-ADMIN_PASSWORD)' : pw}\n`);
+  await persist(db);
   return db;
+}
+let writing = Promise.resolve();
+function persist(d) {
+  if (!pool) return fs.writeFileSync(DB_FILE, JSON.stringify(d, null, 2));
+  const json = JSON.stringify(d);
+  writing = writing.then(() => pool.query("insert into kv (k, v) values ('db', $1) on conflict (k) do update set v = excluded.v", [json])).catch(e => console.error('שמירה נכשלה', e.message));
+  return writing;
 }
 function hash(p) { const s = crypto.randomBytes(16).toString('hex'); return s + ':' + crypto.scryptSync(p, s, 32).toString('hex'); }
 function check(p, h) { const [s, k] = h.split(':'); const a = Buffer.from(k, 'hex'), b = crypto.scryptSync(p, s, 32); return a.length === b.length && crypto.timingSafeEqual(a, b); }
-let db = loadDb();
-const save = () => fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+let db;
+const save = () => persist(db);
 
 const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
 const readBody = req => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > 1e6) { no(new Error('big')); req.destroy(); } }); req.on('end', () => ok(b)); });
@@ -147,6 +163,8 @@ async function api(req, res, url) {
   send(res, 404, { error: 'לא נמצא' });
 }
 
+(async () => {
+  db = await loadDb();
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
@@ -155,4 +173,5 @@ http.createServer(async (req, res) => {
     if (!f.startsWith(PUB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('404'); }
     res.writeHead(200, { 'Content-Type': mime[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res);
   } catch (e) { console.error(e); send(res, 500, { error: 'שגיאת שרת' }); }
-}).listen(PORT, () => console.log(`  אתר הבצקים רץ על http://localhost:${PORT}  (ניהול: /admin.html)`));
+}).listen(PORT, '0.0.0.0', () => console.log(`  אתר הבצקים רץ על http://localhost:${PORT}  (ניהול: /admin.html)`));
+})().catch(e => { console.error(e); process.exit(1); });
