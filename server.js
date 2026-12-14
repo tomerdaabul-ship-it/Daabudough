@@ -185,7 +185,7 @@ async function api(req, res, url) {
     return send(res, 201, { url: '/img/' + await saveImage(buf, m[1]) });
   }
   if (route === 'PUT /api/admin/settings') {
-    if (!need('admin')) return; db.settings.heroImage = goodImg(body.heroImage); save(); return send(res, 200, { settings: db.settings });
+    if (!need('admin')) return; for (const k of ['heroImage', 'menuBg', 'howBg', 'footBg']) if (k in body) db.settings[k] = goodImg(body[k]); save(); return send(res, 200, { settings: db.settings });
   }
 
   // ניהול משתמשים

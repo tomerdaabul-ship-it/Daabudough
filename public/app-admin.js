@@ -49,10 +49,14 @@ async function pickImage(file) {
 }
 async function products() {
   const { products: ps } = await api('/admin/products'); window._ps = ps; const hero = (await api('/menu')).settings?.heroImage || '';
-  $('#view').innerHTML = `<div class="imgrow"><b>תמונת פתיחה בדף הבית</b>${hero ? `<img src="${esc(hero)}" alt="">` : ''}<input type="file" id="heroFile" accept="image/*">${hero ? '<button class="btn small danger" id="heroClear">הסרה</button>' : ''}</div>
+  const st = (await api('/menu')).settings || {};
+  const SLOTS = [['heroImage', 'תמונת פתיחה', 'ליד הכותרת הראשית'], ['menuBg', 'רקע התפריט', 'מאחורי כרטיסי המוצרים'], ['howBg', 'רקע "איך מזמינים"', 'הפס הכהה'], ['footBg', 'רקע תחתית', 'בתחתית הדף']];
+  const slots = SLOTS.map(([k, t, d]) => `<div class="slot"><div><b>${t}</b><br><small>${d}</small></div>${st[k] ? `<img src="${esc(st[k])}" alt="">` : '<div class="none">אין</div>'}<div class="acts"><input type="file" accept="image/*" data-slot="${k}" aria-label="${t}">${st[k] ? `<button class="btn small danger" data-clr="${k}">הסרה</button>` : ''}</div></div>`).join('');
+  $('#view').innerHTML = `<h3 style="margin-bottom:6px">תמונות האתר</h3><div style="margin-bottom:26px">${slots}</div>
+    <h3 style="margin-bottom:10px">מוצרים</h3>
     <button class="btn solid" data-edit="">+ מוצר חדש</button><div class="tbl" style="margin-top:14px"><table><tr><th>שם</th><th>גדלים</th><th>מצב</th><th></th></tr>${ps.map(p => `<tr>
     <td>${p.image ? `<img class="thumb" src="${esc(p.image)}" alt="">` : ''}<b>${esc(p.name)}</b><br><small>${p.grams} גרם · ${(p.modes || ['fresh']).map(m => MODE[m]).join(' + ')}</small></td><td>${p.variants.map(v => `${esc(v.label)} ${money(v.price)}`).join('<br>')}</td>
-    <td>${p.active ? 'מוצג' : 'מוסתר'}</td><td><button class="btn small" data-edit="${p.id}">עריכה</button> <button class="btn small danger" data-del="${p.id}">מחיקה</button></td></tr>`).join('')}</table></div>`;
+    <td>${p.active ? 'מוצג' : 'מוסתר'}</td><td><label class="btn small" style="margin:0">${p.image ? 'החלפת תמונה' : 'העלאת תמונה'}<input type="file" accept="image/*" data-pimg="${p.id}" hidden></label> <button class="btn small" data-edit="${p.id}">עריכה</button> <button class="btn small danger" data-del="${p.id}">מחיקה</button></td></tr>`).join('')}</table></div>`;
 }
 async function users() {
   const { users: us } = await api('/admin/users');
@@ -89,7 +93,12 @@ $('#pForm').onsubmit = async e => {
 };
 $('#pFile').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const u = await pickImage(f); $('#pImage').value = u; $('#pPrev').src = u; $('#pPrev').hidden = false; } catch (er) { $('#pErr').textContent = er.message; } };
 $('#pClearImg').onclick = () => { $('#pImage').value = ''; $('#pPrev').hidden = true; $('#pFile').value = ''; };
-$('#view').addEventListener('change', async e => { if (e.target.id !== 'heroFile' || !e.target.files[0]) return;
-  try { const u = await pickImage(e.target.files[0]); await api('/admin/settings', { method: 'PUT', body: { heroImage: u } }); show(); } catch (er) { alert(er.message); } });
-$('#view').addEventListener('click', async e => { if (e.target.id === 'heroClear') { await api('/admin/settings', { method: 'PUT', body: { heroImage: '' } }); show(); } });
+$('#view').addEventListener('change', async e => {
+  const f = e.target.files?.[0]; if (!f) return; const d = e.target.dataset;
+  try {
+    if (d.slot) { await api('/admin/settings', { method: 'PUT', body: { [d.slot]: await pickImage(f) } }); show(); }
+    else if (d.pimg) { const p = window._ps.find(x => x.id === d.pimg); await api('/admin/products/' + p.id, { method: 'PUT', body: { ...p, image: await pickImage(f) } }); show(); }
+  } catch (er) { alert(er.message); }
+});
+$('#view').addEventListener('click', async e => { const k = e.target.dataset.clr; if (k) { await api('/admin/settings', { method: 'PUT', body: { [k]: '' } }); show(); } });
 boot();

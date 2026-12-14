@@ -21,6 +21,7 @@ async function init() {
   const m = await api('/menu'); products = m.products; settings = m.settings || {}; payInfo = m.pay; minDate = m.minDate; maxDate = m.maxDate;
   $('#regInvite').hidden = !payInfo.inviteRequired;
   renderMenu(); renderCart();
+  for (const [k, sel] of [['menuBg', '.menu-band'], ['howBg', '.how-band'], ['footBg', 'footer']]) if (settings[k]) { const el = document.querySelector(sel); el.classList.add('has-bg'); el.style.setProperty('--bg-img', `url(${settings[k]})`); }
   if (settings.heroImage) { const sc = document.querySelector('.scene'); sc.classList.add('photo'); sc.innerHTML = `<img src="${esc(settings.heroImage)}" alt="" fetchpriority="high"><div class="stamp"><div>72<small>שעות מראש</small></div></div>`; }
   if (localStorage.getItem('token')) { try { user = (await api('/me')).user; } catch { localStorage.removeItem('token'); } }
   renderAuth();
