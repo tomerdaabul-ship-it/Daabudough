@@ -89,8 +89,15 @@ function showDone(o) {
     : `שלם ${money(o.total)} בפייבוקס${link ? ', בכפתור למטה' : ''}.`;
   $('#doneTitle').textContent = `הזמנה ${o.id}: נשאר לשלם`;
   $('#doneText').innerHTML = `<b>ההזמנה עדיין לא נשלחה.</b> היא תישלח למנהל רק אחרי שתשלם ותלחץ "שילמתי".<br>${how}<br>בהערת התשלום כתוב <b>${o.id}</b>.${when}`;
-  const go = link ? `<a class="btn solid" style="width:100%;margin-bottom:10px" href="${esc(link)}" target="_blank" rel="noopener">לתשלום ב${PAY[o.payment]}</a>` : '';
-  $('#doneActions').innerHTML = go + '<button class="btn" style="width:100%" id="claimBtn">שילמתי</button>';
+  const amount = String(o.total);
+  const copy = async t => { try { await navigator.clipboard.writeText(t); return true; } catch { return false; } };
+  const say = m => { const e = $('#copyMsg'); if (e) e.textContent = m; };
+  const go = link ? `<a class="btn solid paybig" id="payGo" href="${esc(link)}" target="_blank" rel="noopener">לתשלום ב${PAY[o.payment]} · ${money(o.total)}</a><p class="note" style="margin:-4px 0 10px">הסכום יועתק אוטומטית. בביט, הדבק אותו בשדה הסכום.</p>` : '';
+  const phoneBtn = o.payment === 'bit' && payInfo.bitPhone ? `<button class="btn small" id="cpPhone">העתק מספר</button>` : '';
+  $('#doneActions').innerHTML = go + `<div class="imgrow" style="margin-bottom:6px"><button class="btn small" id="cpAmt">העתק סכום (${amount})</button>${phoneBtn}</div><p class="note" id="copyMsg" role="status"></p><button class="btn" style="width:100%" id="claimBtn">שילמתי</button>`;
+  $('#cpAmt').onclick = async () => say(await copy(amount) ? `הסכום ${amount} הועתק` : 'לא הצלחתי להעתיק, הקלד ידנית: ' + amount);
+  if ($('#cpPhone')) $('#cpPhone').onclick = async () => say(await copy(payInfo.bitPhone.replace(/\D/g, '')) ? 'המספר הועתק' : 'לא הצלחתי להעתיק');
+  if ($('#payGo')) $('#payGo').addEventListener('click', () => { copy(amount); say(`הסכום ${amount} הועתק. הדבק אותו באפליקציה`); });
   $('#claimBtn').onclick = async e => {
     e.target.disabled = true;
     try { await api(`/orders/${o.id}/claim`, { method: 'POST' }); $('#doneTitle').textContent = `הזמנה ${o.id} נשלחה למנהל`; $('#doneText').innerHTML = `קיבלנו את הדיווח. המנהל יבדוק שהתשלום הגיע, ואז ההזמנה תאושר.${when}<br>את הסטטוס אפשר לראות ב"ההזמנות שלי".`; $('#doneActions').innerHTML = ''; }
