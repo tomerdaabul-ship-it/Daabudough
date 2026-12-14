@@ -62,7 +62,7 @@ async function loadImage(id) {
   return null;
 }
 const goodImg = v => (typeof v === 'string' && /^\/img\/[a-f0-9]{16}$/.test(v)) ? v : '';
-function migrate(d) { d.settings ||= { heroImage: '' }; d.products.forEach(p => { if (!p.modes) p.modes = p.id === 'frozen' ? ['frozen'] : ['fresh', 'frozen']; }); return d; }
+function migrate(d) { d.settings ||= { heroImage: '' }; d.seq ||= d.orders.reduce((m, o) => Math.max(m, +String(o.id).slice(1) || 0), 1000); d.products.forEach(p => { if (!p.modes) p.modes = p.id === 'frozen' ? ['frozen'] : ['fresh', 'frozen']; }); return d; }
 let writing = Promise.resolve();
 function persist(d) {
   if (!pool) return fs.writeFileSync(DB_FILE, JSON.stringify(d, null, 2));
@@ -101,6 +101,9 @@ async function notify(subject, text, link) {
   await Promise.allSettled(jobs.map(j => j.catch(e => console.error('התראה נכשלה', e.message))));
 }
 const orderSummary = o => `${o.name} (${o.phone})\n${o.items.map(i => `${i.name} ${i.mode === 'frozen' ? 'קפוא' : 'טרי'} ${i.variant} x${i.qty}`).join(', ')}\nסה"כ ${o.total} ₪ · אספקה ${o.deliveryDate} · ${{ bit: 'ביט', paybox: 'פייבוקס', cash: 'מזומן' }[o.payment]}`;
+// הזמנה נשמרת כטיוטה (draft) עד שהלקוח מדווח ששילם. טיוטות ישנות נמחקות.
+const DRAFT_TTL = 24 * 3600e3;
+const purgeDrafts = () => { const n = db.orders.length; db.orders = db.orders.filter(o => !(o.status === 'draft' && Date.now() - o.created > DRAFT_TTL)); if (db.orders.length !== n) save(); };
 const fails = {};
 const limited = req => { const k = req.socket.remoteAddress, f = fails[k]; return f && f.n >= 8 && Date.now() - f.t < 600000; };
 const bump = req => { const k = req.socket.remoteAddress; fails[k] = { n: (fails[k]?.n || 0) + 1, t: Date.now() }; };
@@ -147,28 +150,28 @@ async function api(req, res, url) {
     const deliveryDate = clean(body.deliveryDate, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate) || deliveryDate < minDate() || deliveryDate > maxDate())
       return send(res, 400, { error: `ההזמנה צריכה להיות לפחות ${LEAD_HOURS} שעות מראש. התאריך הראשון האפשרי: ${minDate()}` });
-    const method = ['bit', 'paybox', 'cash'].includes(body.payment) ? body.payment : 'cash';
+    const method = ['bit', 'paybox'].includes(body.payment) ? body.payment : 'bit';
+    purgeDrafts();
     const delivery = body.delivery === 'delivery';
     const name = clean(body.name, 80), phone = clean(body.phone, 20), address = clean(body.address, 200);
     if (!name || !phone || (delivery && !address)) return send(res, 400, { error: 'נא למלא שם, טלפון וכתובת למשלוח' });
     const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0);
     const shipping = delivery && subtotal < 200 ? 25 : 0;
-    const order = { id: 'B' + String(db.orders.length + 1001), userId: user.id, deliveryDate, name, phone, address: delivery ? address : '',
-      delivery, notes: clean(body.notes, 300), items, subtotal, shipping, total: subtotal + shipping, payment: method, payStatus: method === 'cash' ? 'cash' : 'unpaid', status: 'new', created: Date.now() };
+    const order = { id: 'B' + (++db.seq), userId: user.id, deliveryDate, name, phone, address: delivery ? address : '',
+      delivery, notes: clean(body.notes, 300), items, subtotal, shipping, total: subtotal + shipping, payment: method, payStatus: 'unpaid', status: 'draft', created: Date.now() };
     db.orders.push(order); save();
-    notify(`הזמנה חדשה ${order.id}`, orderSummary(order), `${siteUrl(req)}/admin.html?order=${order.id}`).catch(() => {});
     return send(res, 201, { order });
   }
   const claim = url.pathname.match(/^\/api\/orders\/(\w+)\/claim$/);
   if (claim && req.method === 'POST') {
     if (!need()) return; const o = db.orders.find(x => x.id === claim[1] && x.userId === user.id);
     if (!o) return send(res, 404, { error: 'לא נמצא' });
-    if (o.payStatus === 'unpaid') { o.payStatus = 'claimed'; o.claimedAt = Date.now(); save(); notify(`הלקוח דיווח ששילם: ${o.id}`, orderSummary(o), `${siteUrl(req)}/admin.html?order=${o.id}`).catch(() => {}); }
+    if (o.payStatus === 'unpaid' && !(o.status === 'draft' && Date.now() - o.created > DRAFT_TTL)) { o.payStatus = 'claimed'; o.status = 'new'; o.claimedAt = Date.now(); save(); notify(`הזמנה חדשה ${o.id}: תשלום ממתין לאישור`, orderSummary(o), `${siteUrl(req)}/admin.html?order=${o.id}`).catch(() => {}); }
     return send(res, 200, { order: o });
   }
   if (route === 'GET /api/orders') {
-    if (!need()) return;
-    return send(res, 200, { orders: db.orders.filter(o => user.role === 'admin' || o.userId === user.id).sort((a, b) => b.created - a.created) });
+    if (!need()) return; purgeDrafts();
+    return send(res, 200, { orders: db.orders.filter(o => user.role === 'admin' ? o.status !== 'draft' : o.userId === user.id).sort((a, b) => b.created - a.created) });
   }
   const ord = url.pathname.match(/^\/api\/orders\/(\w+)$/);
   if (ord && req.method === 'PATCH') {

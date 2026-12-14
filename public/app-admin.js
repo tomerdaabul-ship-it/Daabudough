@@ -4,7 +4,7 @@ const money = n => n.toLocaleString('he-IL') + ' ₪';
 const STATUS = { new: 'התקבלה', preparing: 'בהכנה', ready: 'מוכנה', delivered: 'נמסרה', cancelled: 'בוטלה' };
 const MODE = { fresh: 'טרי', frozen: 'קפוא' };
 const fmtDay = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('he-IL', { weekday: 'short', day: 'numeric', month: 'numeric' }) : '-';
-const PAYST = { unpaid: 'ממתין לתשלום', claimed: 'הלקוח אומר ששילם', paid: 'שולם ✓', cash: 'מזומן' };
+const PAYST = { unpaid: 'ממתין לתשלום', claimed: 'הלקוח אומר ששילם: לבדוק באפליקציה', paid: 'שולם ✓', cash: 'מזומן' };
 const fmt = t => new Date(t).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' });
 const PAY = { bit: 'ביט', paybox: 'פייבוקס', cash: 'מזומן' };
 async function api(path, opts = {}) {
@@ -38,7 +38,7 @@ async function orders() {
       <td>${o.items.map(i => `${esc(i.name)} ${MODE[i.mode] || ''} (${esc(i.variant)}) ×${i.qty}`).join('<br>')}</td>
       <td>${money(o.total)}</td>
       <td>${PAY[o.payment]}<br><b>${PAYST[o.payStatus]}</b>${o.claimedAt ? `<br><small>דווח ${fmt(o.claimedAt)}</small>` : ''}${o.paidAt ? `<br><small>אושר ${fmt(o.paidAt)}</small>` : ''}<br>
-        ${o.payment === 'cash' ? '' : o.payStatus === 'paid' ? `<button class="btn small" data-ps="${o.id}" data-v="unpaid">ביטול אישור</button>` : `<button class="btn small solid" data-ps="${o.id}" data-v="paid">אשר תשלום</button>`}</td>
+        ${o.payment === 'cash' ? '' : o.payStatus === 'paid' ? `<button class="btn small" data-ps="${o.id}" data-v="unpaid">ביטול אישור</button>` : `<button class="btn small solid" data-ps="${o.id}" data-v="paid">אשר תשלום והזמנה</button>`}</td>
       <td><select data-st="${o.id}" aria-label="סטטוס">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${o.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan=6>אין הזמנות עדיין.</td></tr>'}</table></div>`;
   focusOrder();
 }

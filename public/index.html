@@ -63,12 +63,13 @@
   <div class="seg"><label><input type="radio" name="delivery" value="pickup" checked>איסוף עצמי</label><label><input type="radio" name="delivery" value="delivery">משלוח</label></div>
   <div id="addrBox" hidden><label for="oAddr">כתובת</label><input id="oAddr"></div>
   <label>תשלום</label>
-  <div class="seg"><label><input type="radio" name="payment" value="bit" checked>ביט</label><label><input type="radio" name="payment" value="paybox">פייבוקס</label><label><input type="radio" name="payment" value="cash">מזומן</label></div>
+  <div class="seg" style="grid-template-columns:1fr 1fr"><label><input type="radio" name="payment" value="bit" checked>ביט</label><label><input type="radio" name="payment" value="paybox">פייבוקס</label></div>
+  <p class="note">ההזמנה נשלחת למנהל רק אחרי שמשלמים ולוחצים "שילמתי".</p>
   <p class="note" id="demoNote"></p>
   <label for="oNotes">הערות</label><textarea id="oNotes" rows="2"></textarea>
   <div class="total"><span>לתשלום</span><span id="oTotal"></span></div>
   <div class="err" id="oErr" role="alert"></div>
-  <button class="btn solid" id="oSubmit">שליחת הזמנה</button>
+  <button class="btn solid" id="oSubmit">המשך לתשלום</button>
   <button class="link" type="button" data-close>ביטול</button>
 </form></dialog>
 

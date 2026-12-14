@@ -82,16 +82,20 @@ $('#orderForm').onsubmit = async e => {
   } catch (err) { $('#oErr').textContent = err.message; } finally { $('#oSubmit').disabled = false; }
 };
 function showDone(o) {
-  $('#doneTitle').textContent = `הזמנה ${o.id} התקבלה`;
-  const when = `<br>אספקה: <b>${fmtDay(o.deliveryDate)}</b>`;
-  const how = o.payment === 'bit' ? (payInfo.bitPhone || payInfo.bitLink ? `העבר ${money(o.total)} בביט${payInfo.bitPhone ? ` למספר <b>${esc(payInfo.bitPhone)}</b>` : ''}${payInfo.bitLink ? ', בכפתור למטה' : ''}` : 'פרטי ביט יישלחו אליך')
-    : o.payment === 'paybox' ? (payInfo.payboxLink ? `שלם ${money(o.total)} בפייבוקס, בכפתור למטה` : 'פרטי פייבוקס יישלחו אליך')
-    : `לתשלום במזומן: ${money(o.total)}`;
-  $('#doneText').innerHTML = how + when + (o.payment === 'cash' ? '' : `<br>בהערה כתוב את מספר ההזמנה <b>${o.id}</b>. אחרי התשלום לחץ "שילמתי" ואני אאשר.`);
-  const link = o.payment === 'bit' ? payInfo.bitLink : o.payment === 'paybox' ? payInfo.payboxLink : '';
+  const when = `<br>אספקה: <b>${fmtDay(o.deliveryDate)}</b> · ${money(o.total)}`;
+  const link = o.payment === 'bit' ? payInfo.bitLink : payInfo.payboxLink;
+  const how = o.payment === 'bit'
+    ? `שלם ${money(o.total)} בביט${payInfo.bitPhone ? ` למספר <b>${esc(payInfo.bitPhone)}</b>` : ''}${link ? ', בכפתור למטה' : ''}.`
+    : `שלם ${money(o.total)} בפייבוקס${link ? ', בכפתור למטה' : ''}.`;
+  $('#doneTitle').textContent = `הזמנה ${o.id}: נשאר לשלם`;
+  $('#doneText').innerHTML = `<b>ההזמנה עדיין לא נשלחה.</b> היא תישלח למנהל רק אחרי שתשלם ותלחץ "שילמתי".<br>${how}<br>בהערת התשלום כתוב <b>${o.id}</b>.${when}`;
   const go = link ? `<a class="btn solid" style="width:100%;margin-bottom:10px" href="${esc(link)}" target="_blank" rel="noopener">לתשלום ב${PAY[o.payment]}</a>` : '';
-  $('#doneActions').innerHTML = go + (o.payment === 'cash' ? '' : '<button class="btn solid" id="claimBtn">שילמתי</button>');
-  const b = $('#claimBtn'); if (b) b.onclick = async () => { await api(`/orders/${o.id}/claim`, { method: 'POST' }); b.remove(); $('#doneText').textContent = 'תודה! ברגע שהתשלום יאושר ההזמנה תסומן כשולמה.'; };
+  $('#doneActions').innerHTML = go + '<button class="btn" style="width:100%" id="claimBtn">שילמתי</button>';
+  $('#claimBtn').onclick = async e => {
+    e.target.disabled = true;
+    try { await api(`/orders/${o.id}/claim`, { method: 'POST' }); $('#doneTitle').textContent = `הזמנה ${o.id} נשלחה למנהל`; $('#doneText').innerHTML = `קיבלנו את הדיווח. המנהל יבדוק שהתשלום הגיע, ואז ההזמנה תאושר.${when}<br>את הסטטוס אפשר לראות ב"ההזמנות שלי".`; $('#doneActions').innerHTML = ''; }
+    catch (er) { e.target.disabled = false; alert(er.message); }
+  };
   $('#doneDlg').showModal();
 }
 function renderAuth() {
@@ -112,10 +116,12 @@ $('#authForm').onsubmit = async e => {
     localStorage.setItem('token', r.token); user = r.user; $('#authDlg').close(); renderAuth(); toast('שלום ' + user.name);
   } catch (err) { $('#aErr').textContent = err.message; }
 };
+const CUSTOMER_STATE = o => o.status === 'cancelled' ? 'בוטלה' : o.payStatus === 'unpaid' ? 'נשאר לשלם' : o.payStatus === 'claimed' ? 'התשלום בבדיקה' : STATUS[o.status] === 'התקבלה' ? 'אושרה' : STATUS[o.status];
 async function openOrders() {
-  const { orders } = await api('/orders');
+  const { orders } = await api('/orders'); window._mine = orders;
   $('#myOrders').innerHTML = orders.length ? orders.map(o => `<div class="line"><div><b>${o.id}</b> · אספקה ${fmtDay(o.deliveryDate)}<br><small>${o.items.map(i => `${esc(i.name)} (${MODE[i.mode]}) ×${i.qty}`).join(', ')}</small></div>
-    <div style="text-align:end">${money(o.total)}<br><span class="badge s-${o.status}">${STATUS[o.status]}</span><br><small>${PAYST[o.payStatus]}</small></div></div>`).join('') : '<p class="note">עוד לא הזמנת.</p>';
+    <div style="text-align:end">${money(o.total)}<br><span class="badge s-${o.payStatus === 'unpaid' ? 'new' : o.status}">${CUSTOMER_STATE(o)}</span>${o.payStatus === 'unpaid' && o.status === 'draft' ? `<br><button class="btn small solid" data-pay="${o.id}" style="margin-top:6px">להמשך תשלום</button>` : ''}</div></div>`).join('') : '<p class="note">עוד לא הזמנת.</p>';
   $('#ordersDlg').showModal();
 }
+$('#myOrders').addEventListener('click', e => { const id = e.target.dataset.pay; if (!id) return; $('#ordersDlg').close(); showDone(window._mine.find(o => o.id === id)); });
 init();
