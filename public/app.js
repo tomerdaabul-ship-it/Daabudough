@@ -24,23 +24,23 @@ async function init() {
   if (localStorage.getItem('token')) { try { user = (await api('/me')).user; } catch { localStorage.removeItem('token'); } }
   renderAuth();
 }
-const COLORS = [['#2E6B3A', 'basil'], ['#5B2A4E', 'plum'], ['#2F5FA8', 'sky'], ['#F2B632', 'mustard'], ['#13213B', 'ink'], ['#E4421F', 'tomato']];
 function tray(n) {
-  const cols = Math.min(n, 4), balls = Array.from({ length: n }, (_, i) => `<ellipse cx="${46 + (i % cols) * 74 + (Math.floor(i / cols) % 2) * 20}" cy="${46 + Math.floor(i / cols) * 40}" rx="34" ry="30" fill="url(#t${n})"/>`).join('');
-  return `<svg viewBox="0 0 330 150" aria-hidden="true"><defs><radialGradient id="t${n}" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="#FFFDF4"/><stop offset=".65" stop-color="#F1E6C8"/><stop offset="1" stop-color="#D2BF92"/></radialGradient></defs>${balls}</svg>`;
+  const cols = Math.min(n, 4), rows = Math.ceil(n / cols), w = (cols - 1) * 74 + (rows > 1 ? 20 : 0) + 68, h = (rows - 1) * 40 + 60, dx = (330 - w) / 2 - 12, dy = (150 - h) / 2 - 16, balls = Array.from({ length: n }, (_, i) => `<ellipse cx="${46 + (i % cols) * 74 + (Math.floor(i / cols) % 2) * 20}" cy="${46 + Math.floor(i / cols) * 40}" rx="34" ry="30" fill="url(#t${n})"/>`).join('');
+  return `<svg viewBox="0 0 330 150" aria-hidden="true"><defs><radialGradient id="t${n}" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="#FFFDF4"/><stop offset=".65" stop-color="#F1E6C8"/><stop offset="1" stop-color="#D2BF92"/></radialGradient></defs><g transform="translate(${dx} ${dy})">${balls}</g></svg>`;
 }
 function renderMenu() {
-  $('#list').innerHTML = products.map((p, i) => { const [c, name] = COLORS[i % COLORS.length]; return `
-    <article class="item c-${name}" style="--c:${c}">
-      <div class="tray">${tray([3, 5, 2, 4, 6, 3][i % 6])}</div>
-      <div class="grams">${p.grams}<small>גרם לכדור</small></div>
-      <h3>${esc(p.name)}</h3><p>${esc(p.desc)}</p>
-      <div class="modes" role="radiogroup" aria-label="טרי או קפוא">${(p.modes || ['fresh']).map((m, k) => `<label><input type="radio" name="mode-${p.id}" value="${m}" ${k ? '' : 'checked'}><span>${MODE[m]}</span></label>`).join('')}</div>
-      <div class="buy">
-        <select data-sel="${p.id}" aria-label="גודל מארז">${p.variants.map((v, j) => `<option value="${j}">${esc(v.label)} · ${money(v.price)}</option>`).join('')}</select>
-        <button class="btn" data-add="${p.id}">הוספה</button>
+  $('#list').innerHTML = products.map((p, i) => `
+    <article class="item">
+      <div class="tray">${tray([3, 5, 2, 4, 6, 3][i % 6])}<span class="grams">${p.grams} גרם לכדור</span></div>
+      <div class="body">
+        <h3>${esc(p.name)}</h3><p>${esc(p.desc)}</p>
+        <div class="modes" role="radiogroup" aria-label="טרי או קפוא">${(p.modes || ['fresh']).map((m, k) => `<label><input type="radio" name="mode-${p.id}" value="${m}" ${k ? '' : 'checked'}><span>${MODE[m]}</span></label>`).join('')}</div>
+        <div class="buy">
+          <select data-sel="${p.id}" aria-label="גודל מארז">${p.variants.map((v, j) => `<option value="${j}">${esc(v.label)} · ${money(v.price)}</option>`).join('')}</select>
+          <button class="btn solid" data-add="${p.id}">הוספה לסל</button>
+        </div>
       </div>
-    </article>`; }).join('');
+    </article>`).join('');
 }
 $('#list').addEventListener('click', e => {
   const id = e.target.dataset.add; if (!id) return;
