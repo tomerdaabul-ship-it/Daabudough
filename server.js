@@ -98,6 +98,10 @@ async function notify(subject, text, link) {
     .then(r => r.ok || r.text().then(t => console.error('אימייל נכשל', r.status, t))));
   if (process.env.WHATSAPP_PHONE && process.env.CALLMEBOT_KEY) jobs.push(fetch(`https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(process.env.WHATSAPP_PHONE)}&apikey=${encodeURIComponent(process.env.CALLMEBOT_KEY)}&text=${encodeURIComponent(subject + '\n' + text + '\n' + link)}`)
     .then(r => r.ok || console.error('וואטסאפ נכשל', r.status)));
+  if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) jobs.push(fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: process.env.TELEGRAM_CHAT_ID, text: subject + '\n' + text + '\n' + link }) })
+    .then(r => r.ok || r.text().then(t => console.error('טלגרם נכשל', r.status, t))));
   await Promise.allSettled(jobs.map(j => j.catch(e => console.error('התראה נכשלה', e.message))));
 }
 const orderSummary = o => `${o.name} (${o.phone})\n${o.items.map(i => `${i.name} ${i.mode === 'frozen' ? 'קפוא' : 'טרי'} ${i.variant} x${i.qty}`).join(', ')}\nסה"כ ${o.total} ₪ · אספקה ${o.deliveryDate} · ${{ bit: 'ביט', paybox: 'פייבוקס', cash: 'מזומן' }[o.payment]}`;
