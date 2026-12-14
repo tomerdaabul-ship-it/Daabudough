@@ -32,7 +32,7 @@ async function orders() {
   const open = os.filter(o => !['delivered', 'cancelled'].includes(o.status)), unpaid = os.filter(o => ['unpaid', 'claimed'].includes(o.payStatus) && o.status !== 'cancelled');
   $('#view').innerHTML = `<div class="stats"><div>${open.length}<small>הזמנות פתוחות</small></div><div>${unpaid.length}<small>ממתינות לתשלום/אישור</small></div>
     <div>${money(os.filter(o => o.payStatus === 'paid').reduce((s, o) => s + o.total, 0))}<small>שולם עד היום</small></div></div>
-    <div class="tbl"><table><tr><th>הזמנה</th><th>לקוח</th><th>פריטים</th><th>סכום</th><th>תשלום</th><th>סטטוס</th></tr>${os.map(o => `<tr>
+    <div class="tbl"><table><tr><th>הזמנה</th><th>לקוח</th><th>פריטים</th><th>סכום</th><th>תשלום</th><th>סטטוס</th></tr>${os.map(o => `<tr data-oid="${o.id}"${o.id === new URLSearchParams(location.search).get('order') ? ' class="hl"' : ''}>
       <td><b>${o.id}</b><br><small>הוזמן ${fmt(o.created)}</small><br><b>אספקה ${fmtDay(o.deliveryDate)}</b></td>
       <td>${esc(o.name)}<br><small><a href="tel:${esc(o.phone)}">${esc(o.phone)}</a><br>${o.delivery ? 'משלוח: ' + esc(o.address) : 'איסוף'}</small>${o.notes ? `<br><small>הערה: ${esc(o.notes)}</small>` : ''}</td>
       <td>${o.items.map(i => `${esc(i.name)} ${MODE[i.mode] || ''} (${esc(i.variant)}) ×${i.qty}`).join('<br>')}</td>
@@ -40,7 +40,9 @@ async function orders() {
       <td>${PAY[o.payment]}<br><b>${PAYST[o.payStatus]}</b>${o.claimedAt ? `<br><small>דווח ${fmt(o.claimedAt)}</small>` : ''}${o.paidAt ? `<br><small>אושר ${fmt(o.paidAt)}</small>` : ''}<br>
         ${o.payment === 'cash' ? '' : o.payStatus === 'paid' ? `<button class="btn small" data-ps="${o.id}" data-v="unpaid">ביטול אישור</button>` : `<button class="btn small solid" data-ps="${o.id}" data-v="paid">אשר תשלום</button>`}</td>
       <td><select data-st="${o.id}" aria-label="סטטוס">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${o.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan=6>אין הזמנות עדיין.</td></tr>'}</table></div>`;
+  focusOrder();
 }
+function focusOrder() { const r = document.querySelector('tr.hl'); if (r) r.scrollIntoView({ block: 'center' }); }
 async function pickImage(file) {
   const img = await createImageBitmap(file), k = Math.min(1, 1400 / Math.max(img.width, img.height));
   const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
@@ -50,7 +52,7 @@ async function pickImage(file) {
 async function products() {
   const { products: ps } = await api('/admin/products'); window._ps = ps; const hero = (await api('/menu')).settings?.heroImage || '';
   const st = (await api('/menu')).settings || {};
-  const SLOTS = [['heroImage', 'תמונת פתיחה', 'ליד הכותרת הראשית'], ['menuBg', 'רקע התפריט', 'מאחורי כרטיסי המוצרים'], ['howBg', 'רקע "איך מזמינים"', 'הפס הכהה'], ['footBg', 'רקע תחתית', 'בתחתית הדף']];
+  const SLOTS = [['heroImage', 'תמונת פתיחה', 'ליד הכותרת הראשית'], ['menuBg', 'רקע התפריט', 'מאחורי כרטיסי המוצרים'], ['howBg', 'רקע "איך מזמינים"', 'הפס הכהה'], ['footBg', 'רקע תחתית', 'בתחתית הדף'], ['bitQr', 'קוד QR של ביט', 'מוצג ללקוח לתשלום. צילום מסך של ה-QR מאפליקציית ביט']];
   const slots = SLOTS.map(([k, t, d]) => `<div class="slot"><div><b>${t}</b><br><small>${d}</small></div>${st[k] ? `<img src="${esc(st[k])}" alt="">` : '<div class="none">אין</div>'}<div class="acts"><input type="file" accept="image/*" data-slot="${k}" aria-label="${t}">${st[k] ? `<button class="btn small danger" data-clr="${k}">הסרה</button>` : ''}</div></div>`).join('');
   $('#view').innerHTML = `<h3 style="margin-bottom:6px">תמונות האתר</h3><div style="margin-bottom:26px">${slots}</div>
     <h3 style="margin-bottom:10px">מוצרים</h3>

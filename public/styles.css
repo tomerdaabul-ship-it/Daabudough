@@ -123,3 +123,6 @@ th{font-size:.9rem;color:var(--muted)}
 .slot img{width:110px;height:72px;object-fit:cover;border-radius:3px;background:var(--sand)}
 .slot .none{width:110px;height:72px;border:2px dashed var(--line);border-radius:3px;display:grid;place-items:center;font-size:.8rem;color:var(--muted)}
 .slot .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+.qr{display:block;max-width:240px;width:100%;margin:6px auto;border:1px solid var(--line);border-radius:4px}
+tr.hl td{background:#FFF3C4;box-shadow:inset 0 0 0 2px var(--mustard)}

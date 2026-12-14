@@ -88,7 +88,8 @@ function showDone(o) {
     : o.payment === 'paybox' ? (payInfo.payboxLink ? `שלם ${money(o.total)} <a href="${esc(payInfo.payboxLink)}" target="_blank" rel="noopener"><b>בלינק של פייבוקס</b></a>` : 'פרטי פייבוקס יישלחו אליך')
     : `לתשלום במזומן: ${money(o.total)}`;
   $('#doneText').innerHTML = how + when + (o.payment === 'cash' ? '' : `<br>בהערה כתוב את מספר ההזמנה <b>${o.id}</b>. אחרי התשלום לחץ "שילמתי" ואני אאשר.`);
-  $('#doneActions').innerHTML = o.payment === 'cash' ? '' : '<button class="btn solid" id="claimBtn">שילמתי</button>';
+  const qr = o.payment === 'bit' && settings.bitQr ? `<img class="qr" src="${esc(settings.bitQr)}" alt="קוד QR לתשלום בביט"><p class="note">סרוק את הקוד באפליקציית ביט, והזן את הסכום.</p>` : '';
+  $('#doneActions').innerHTML = qr + (o.payment === 'cash' ? '' : '<button class="btn solid" id="claimBtn">שילמתי</button>');
   const b = $('#claimBtn'); if (b) b.onclick = async () => { await api(`/orders/${o.id}/claim`, { method: 'POST' }); b.remove(); $('#doneText').textContent = 'תודה! ברגע שהתשלום יאושר ההזמנה תסומן כשולמה.'; };
   $('#doneDlg').showModal();
 }

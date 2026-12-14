@@ -86,6 +86,21 @@ const il = ts => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA',
 function minDate(now = Date.now()) { const t = now + LEAD_HOURS * 3600e3, c = il(t); return c.mins <= DELIVERY_HOUR * 60 ? c.date : il(t + 24 * 3600e3).date; }
 function maxDate(now = Date.now()) { return il(now + MAX_DAYS * 86400e3).date; }
 const MODES = ['fresh', 'frozen'];
+// התראות למנהל: אימייל (Resend) ווטסאפ (CallMeBot). כשלון בהתראה אף פעם לא חוסם הזמנה.
+const siteUrl = req => process.env.SITE_URL || `https://${req.headers.host}`;
+const htmlEsc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function notify(subject, text, link) {
+  const jobs = [];
+  if (process.env.RESEND_API_KEY && process.env.NOTIFY_EMAIL) jobs.push(fetch('https://api.resend.com/emails', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.RESEND_API_KEY },
+    body: JSON.stringify({ from: process.env.MAIL_FROM || 'Pizza Dough <onboarding@resend.dev>', to: [process.env.NOTIFY_EMAIL], subject,
+      html: `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px"><p>${htmlEsc(text).replace(/\n/g, '<br>')}</p><p><a href="${htmlEsc(link)}" style="background:#E40613;color:#fff;padding:10px 20px;text-decoration:none;border-radius:4px">פתיחת ההזמנה לאישור</a></p></div>` }) })
+    .then(r => r.ok || r.text().then(t => console.error('אימייל נכשל', r.status, t))));
+  if (process.env.WHATSAPP_PHONE && process.env.CALLMEBOT_KEY) jobs.push(fetch(`https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(process.env.WHATSAPP_PHONE)}&apikey=${encodeURIComponent(process.env.CALLMEBOT_KEY)}&text=${encodeURIComponent(subject + '\n' + text + '\n' + link)}`)
+    .then(r => r.ok || console.error('וואטסאפ נכשל', r.status)));
+  await Promise.allSettled(jobs.map(j => j.catch(e => console.error('התראה נכשלה', e.message))));
+}
+const orderSummary = o => `${o.name} (${o.phone})\n${o.items.map(i => `${i.name} ${i.mode === 'frozen' ? 'קפוא' : 'טרי'} ${i.variant} x${i.qty}`).join(', ')}\nסה"כ ${o.total} ₪ · אספקה ${o.deliveryDate} · ${{ bit: 'ביט', paybox: 'פייבוקס', cash: 'מזומן' }[o.payment]}`;
 const fails = {};
 const limited = req => { const k = req.socket.remoteAddress, f = fails[k]; return f && f.n >= 8 && Date.now() - f.t < 600000; };
 const bump = req => { const k = req.socket.remoteAddress; fails[k] = { n: (fails[k]?.n || 0) + 1, t: Date.now() }; };
@@ -141,13 +156,14 @@ async function api(req, res, url) {
     const order = { id: 'B' + String(db.orders.length + 1001), userId: user.id, deliveryDate, name, phone, address: delivery ? address : '',
       delivery, notes: clean(body.notes, 300), items, subtotal, shipping, total: subtotal + shipping, payment: method, payStatus: method === 'cash' ? 'cash' : 'unpaid', status: 'new', created: Date.now() };
     db.orders.push(order); save();
+    notify(`הזמנה חדשה ${order.id}`, orderSummary(order), `${siteUrl(req)}/admin.html?order=${order.id}`).catch(() => {});
     return send(res, 201, { order });
   }
   const claim = url.pathname.match(/^\/api\/orders\/(\w+)\/claim$/);
   if (claim && req.method === 'POST') {
     if (!need()) return; const o = db.orders.find(x => x.id === claim[1] && x.userId === user.id);
     if (!o) return send(res, 404, { error: 'לא נמצא' });
-    if (o.payStatus === 'unpaid') { o.payStatus = 'claimed'; o.claimedAt = Date.now(); save(); }
+    if (o.payStatus === 'unpaid') { o.payStatus = 'claimed'; o.claimedAt = Date.now(); save(); notify(`הלקוח דיווח ששילם: ${o.id}`, orderSummary(o), `${siteUrl(req)}/admin.html?order=${o.id}`).catch(() => {}); }
     return send(res, 200, { order: o });
   }
   if (route === 'GET /api/orders') {
@@ -185,7 +201,7 @@ async function api(req, res, url) {
     return send(res, 201, { url: '/img/' + await saveImage(buf, m[1]) });
   }
   if (route === 'PUT /api/admin/settings') {
-    if (!need('admin')) return; for (const k of ['heroImage', 'menuBg', 'howBg', 'footBg']) if (k in body) db.settings[k] = goodImg(body[k]); save(); return send(res, 200, { settings: db.settings });
+    if (!need('admin')) return; for (const k of ['heroImage', 'menuBg', 'howBg', 'footBg', 'bitQr']) if (k in body) db.settings[k] = goodImg(body[k]); save(); return send(res, 200, { settings: db.settings });
   }
 
   // ניהול משתמשים
