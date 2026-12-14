@@ -15,12 +15,13 @@ async function api(path, opts = {}) {
 function toast(m) { const e = document.createElement('div'); e.className = 'toast'; e.textContent = m; document.body.append(e); setTimeout(() => e.remove(), 2800); }
 document.addEventListener('click', e => { if (e.target.matches('[data-close]')) e.target.closest('dialog').close(); });
 
-let minDate = '', maxDate = '', products = [], payInfo = {}, cart = JSON.parse(localStorage.getItem('cart') || '[]'), user = null, authMode = 'login';
+let settings = {}, minDate = '', maxDate = '', products = [], payInfo = {}, cart = JSON.parse(localStorage.getItem('cart') || '[]'), user = null, authMode = 'login';
 
 async function init() {
-  const m = await api('/menu'); products = m.products; payInfo = m.pay; minDate = m.minDate; maxDate = m.maxDate;
+  const m = await api('/menu'); products = m.products; settings = m.settings || {}; payInfo = m.pay; minDate = m.minDate; maxDate = m.maxDate;
   $('#regInvite').hidden = !payInfo.inviteRequired;
   renderMenu(); renderCart();
+  if (settings.heroImage) { const sc = document.querySelector('.scene'); sc.classList.add('photo'); sc.innerHTML = `<img src="${esc(settings.heroImage)}" alt="" fetchpriority="high"><div class="stamp"><div>72<small>שעות מראש</small></div></div>`; }
   if (localStorage.getItem('token')) { try { user = (await api('/me')).user; } catch { localStorage.removeItem('token'); } }
   renderAuth();
 }
@@ -31,7 +32,7 @@ function tray(n) {
 function renderMenu() {
   $('#list').innerHTML = products.map((p, i) => `
     <article class="item">
-      <div class="tray">${tray([3, 5, 2, 4, 6, 3][i % 6])}<span class="grams">${p.grams} גרם לכדור</span></div>
+      <div class="tray ${p.image ? 'has-img' : ''}">${p.image ? `<img src="${esc(p.image)}" alt="${esc(p.name)}" loading="lazy">` : tray([3, 5, 2, 4, 6, 3][i % 6])}<span class="grams">${p.grams} גרם לכדור</span></div>
       <div class="body">
         <h3>${esc(p.name)}</h3><p>${esc(p.desc)}</p>
         <div class="modes" role="radiogroup" aria-label="טרי או קפוא">${(p.modes || ['fresh']).map((m, k) => `<label><input type="radio" name="mode-${p.id}" value="${m}" ${k ? '' : 'checked'}><span>${MODE[m]}</span></label>`).join('')}</div>

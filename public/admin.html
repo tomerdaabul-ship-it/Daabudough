@@ -31,6 +31,7 @@
   <label for="pName">שם</label><input id="pName" required>
   <label for="pDesc">תיאור</label><textarea id="pDesc" rows="2"></textarea>
   <label for="pGrams">גרם לכדור</label><input id="pGrams" type="number" min="0">
+  <label for="pFile">תמונה</label><div class="imgrow"><img id="pPrev" alt="" hidden><input id="pFile" type="file" accept="image/*"><button type="button" class="btn small" id="pClearImg">הסרה</button></div><input type="hidden" id="pImage">
   <label>זמין כ</label><div class="seg" style="grid-template-columns:1fr 1fr"><label><input type="checkbox" name="pmode" value="fresh">טרי</label><label><input type="checkbox" name="pmode" value="frozen">קפוא</label></div>
   <label>גדלים ומחירים</label><div id="vRows"></div>
   <button type="button" class="btn small" id="addV">+ גודל</button>

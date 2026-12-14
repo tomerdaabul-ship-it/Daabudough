@@ -32,6 +32,7 @@ const pool = process.env.DATABASE_URL ? new (require('pg').Pool)({ connectionStr
 async function loadDb() {
   if (pool) {
     await pool.query('create table if not exists kv (k text primary key, v jsonb not null)');
+    await pool.query('create table if not exists img (id text primary key, mime text not null, data bytea not null)');
     const r = await pool.query("select v from kv where k = 'db'");
     if (r.rows[0]) return r.rows[0].v;
   } else {
@@ -46,7 +47,22 @@ async function loadDb() {
   await persist(db);
   return db;
 }
-function migrate(d) { d.products.forEach(p => { if (!p.modes) p.modes = p.id === 'frozen' ? ['frozen'] : ['fresh', 'frozen']; }); return d; }
+// תמונות: ב-Postgres אם מוגדר, אחרת בקבצים. הדיסק בענן החינמי נמחק, לכן לא שומרים שם.
+const IMG_DIR = path.join(process.env.DATA_DIR || path.join(__dirname, 'data'), 'img'), EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+async function saveImage(buf, mime) {
+  const id = crypto.randomBytes(8).toString('hex');
+  if (pool) await pool.query('insert into img (id, mime, data) values ($1, $2, $3)', [id, mime, buf]);
+  else { fs.mkdirSync(IMG_DIR, { recursive: true }); fs.writeFileSync(path.join(IMG_DIR, `${id}.${EXT[mime]}`), buf); }
+  return id;
+}
+async function loadImage(id) {
+  if (!/^[a-f0-9]{16}$/.test(id)) return null;
+  if (pool) { const r = await pool.query('select mime, data from img where id = $1', [id]); return r.rows[0] ? { mime: r.rows[0].mime, data: r.rows[0].data } : null; }
+  for (const [mime, ext] of Object.entries(EXT)) { const f = path.join(IMG_DIR, `${id}.${ext}`); if (fs.existsSync(f)) return { mime, data: fs.readFileSync(f) }; }
+  return null;
+}
+const goodImg = v => (typeof v === 'string' && /^\/img\/[a-f0-9]{16}$/.test(v)) ? v : '';
+function migrate(d) { d.settings ||= { heroImage: '' }; d.products.forEach(p => { if (!p.modes) p.modes = p.id === 'frozen' ? ['frozen'] : ['fresh', 'frozen']; }); return d; }
 let writing = Promise.resolve();
 function persist(d) {
   if (!pool) return fs.writeFileSync(DB_FILE, JSON.stringify(d, null, 2));
@@ -60,7 +76,7 @@ let db;
 const save = () => persist(db);
 
 const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
-const readBody = req => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > 1e6) { no(new Error('big')); req.destroy(); } }); req.on('end', () => ok(b)); });
+const readBody = req => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > 3e6) { no(new Error('big')); req.destroy(); } }); req.on('end', () => ok(b)); });
 const pubUser = u => ({ id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, created: u.created, disabled: u.disabled });
 const authUser = req => { const t = (req.headers.authorization || '').replace('Bearer ', ''); const s = db.sessions[t]; const u = s && db.users.find(x => x.id === s); return u && !u.disabled ? u : null; };
 const clean = (s, n = 200) => String(s ?? '').trim().slice(0, n);
@@ -82,7 +98,7 @@ async function api(req, res, url) {
   const user = authUser(req);
   const need = role => { if (!user) { send(res, 401, { error: 'יש להתחבר' }); return false; } if (role && user.role !== role) { send(res, 403, { error: 'אין הרשאה' }); return false; } return true; };
 
-  if (route === 'GET /api/menu') return send(res, 200, { products: db.products.filter(p => p.active), minDate: minDate(), maxDate: maxDate(), pay: { bitPhone: process.env.BIT_PHONE || '', payboxLink: process.env.PAYBOX_LINK || '', inviteRequired: !!process.env.INVITE_CODE } });
+  if (route === 'GET /api/menu') return send(res, 200, { products: db.products.filter(p => p.active), settings: db.settings, minDate: minDate(), maxDate: maxDate(), pay: { bitPhone: process.env.BIT_PHONE || '', payboxLink: process.env.PAYBOX_LINK || '', inviteRequired: !!process.env.INVITE_CODE } });
 
   const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? JSON.parse((await readBody(req)) || '{}') : {};
 
@@ -152,13 +168,24 @@ async function api(req, res, url) {
     if (!need('admin')) return;
     const variants = (Array.isArray(body.variants) ? body.variants : []).map(v => ({ label: clean(v.label, 40), price: Math.max(0, Number(v.price) || 0) })).filter(v => v.label);
     if (!clean(body.name) || !variants.length) return send(res, 400, { error: 'שם ולפחות גודל אחד נדרשים' });
-    const fields = { name: clean(body.name, 60), desc: clean(body.desc, 300), grams: Number(body.grams) || 0, active: body.active !== false, variants, modes: MODES.filter(m => (body.modes || []).includes(m)).length ? MODES.filter(m => body.modes.includes(m)) : ['fresh'] };
+    const fields = { name: clean(body.name, 60), desc: clean(body.desc, 300), grams: Number(body.grams) || 0, active: body.active !== false, image: goodImg(body.image), variants, modes: MODES.filter(m => (body.modes || []).includes(m)).length ? MODES.filter(m => body.modes.includes(m)) : ['fresh'] };
     if (req.method === 'POST') { const p = { id: uid(), ...fields }; db.products.push(p); save(); return send(res, 201, { product: p }); }
     const p = db.products.find(x => x.id === url.pathname.split('/').pop()); if (!p) return send(res, 404, { error: 'לא נמצא' });
     Object.assign(p, fields); save(); return send(res, 200, { product: p });
   }
   if (req.method === 'DELETE' && /^\/api\/admin\/products\//.test(url.pathname)) {
     if (!need('admin')) return; db.products = db.products.filter(x => x.id !== url.pathname.split('/').pop()); save(); return send(res, 200, { ok: true });
+  }
+
+  if (route === 'POST /api/admin/upload') {
+    if (!need('admin')) return;
+    const m = String(body.data || '').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if (!m) return send(res, 400, { error: 'קובץ תמונה לא תקין' });
+    const buf = Buffer.from(m[2], 'base64'); if (buf.length > 2e6) return send(res, 400, { error: 'התמונה גדולה מדי' });
+    return send(res, 201, { url: '/img/' + await saveImage(buf, m[1]) });
+  }
+  if (route === 'PUT /api/admin/settings') {
+    if (!need('admin')) return; db.settings.heroImage = goodImg(body.heroImage); save(); return send(res, 200, { settings: db.settings });
   }
 
   // ניהול משתמשים
@@ -180,6 +207,9 @@ http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+    const im = url.pathname.match(/^\/img\/(\w+)$/);
+    if (im) { const x = await loadImage(im[1]); if (!x) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'Content-Type': x.mime, 'Cache-Control': 'public, max-age=31536000, immutable' }); return res.end(x.data); }
     let f = path.normalize(path.join(PUB, url.pathname === '/' ? 'index.html' : url.pathname));
     if (!f.startsWith(PUB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('404'); }
     res.writeHead(200, { 'Content-Type': mime[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res);

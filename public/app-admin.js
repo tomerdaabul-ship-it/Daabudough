@@ -41,10 +41,17 @@ async function orders() {
         ${o.payment === 'cash' ? '' : o.payStatus === 'paid' ? `<button class="btn small" data-ps="${o.id}" data-v="unpaid">ביטול אישור</button>` : `<button class="btn small solid" data-ps="${o.id}" data-v="paid">אשר תשלום</button>`}</td>
       <td><select data-st="${o.id}" aria-label="סטטוס">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${o.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan=6>אין הזמנות עדיין.</td></tr>'}</table></div>`;
 }
+async function pickImage(file) {
+  const img = await createImageBitmap(file), k = Math.min(1, 1400 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return (await api('/admin/upload', { method: 'POST', body: { data: c.toDataURL('image/jpeg', 0.82) } })).url;
+}
 async function products() {
-  const { products: ps } = await api('/admin/products'); window._ps = ps;
-  $('#view').innerHTML = `<button class="btn solid" data-edit="">+ מוצר חדש</button><div class="tbl" style="margin-top:14px"><table><tr><th>שם</th><th>גדלים</th><th>מצב</th><th></th></tr>${ps.map(p => `<tr>
-    <td><b>${esc(p.name)}</b><br><small>${p.grams} גרם · ${(p.modes || ['fresh']).map(m => MODE[m]).join(' + ')}</small></td><td>${p.variants.map(v => `${esc(v.label)} ${money(v.price)}`).join('<br>')}</td>
+  const { products: ps } = await api('/admin/products'); window._ps = ps; const hero = (await api('/menu')).settings?.heroImage || '';
+  $('#view').innerHTML = `<div class="imgrow"><b>תמונת פתיחה בדף הבית</b>${hero ? `<img src="${esc(hero)}" alt="">` : ''}<input type="file" id="heroFile" accept="image/*">${hero ? '<button class="btn small danger" id="heroClear">הסרה</button>' : ''}</div>
+    <button class="btn solid" data-edit="">+ מוצר חדש</button><div class="tbl" style="margin-top:14px"><table><tr><th>שם</th><th>גדלים</th><th>מצב</th><th></th></tr>${ps.map(p => `<tr>
+    <td>${p.image ? `<img class="thumb" src="${esc(p.image)}" alt="">` : ''}<b>${esc(p.name)}</b><br><small>${p.grams} גרם · ${(p.modes || ['fresh']).map(m => MODE[m]).join(' + ')}</small></td><td>${p.variants.map(v => `${esc(v.label)} ${money(v.price)}`).join('<br>')}</td>
     <td>${p.active ? 'מוצג' : 'מוסתר'}</td><td><button class="btn small" data-edit="${p.id}">עריכה</button> <button class="btn small danger" data-del="${p.id}">מחיקה</button></td></tr>`).join('')}</table></div>`;
 }
 async function users() {
@@ -69,7 +76,7 @@ $('#view').addEventListener('change', async e => { if (e.target.dataset.st) { tr
 const vRow = (v = { label: '', price: '' }) => `<div class="vrow"><input placeholder="למשל: מגש 6" value="${esc(v.label)}" aria-label="שם גודל"><input type="number" min="0" placeholder="מחיר" value="${esc(v.price)}" aria-label="מחיר"><button type="button" class="btn small danger" data-rm aria-label="הסרה">×</button></div>`;
 function openProduct(id) {
   const p = window._ps.find(x => x.id === id) || { name: '', desc: '', grams: 250, active: true, variants: [{ label: '', price: '' }] }; editing = id || null;
-  $('#pTitle').textContent = id ? 'עריכת מוצר' : 'מוצר חדש'; $('#pName').value = p.name; $('#pDesc').value = p.desc; $('#pGrams').value = p.grams; $('#pActive').checked = p.active; document.querySelectorAll('[name=pmode]').forEach(c => c.checked = (p.modes || ['fresh', 'frozen']).includes(c.value));
+  $('#pTitle').textContent = id ? 'עריכת מוצר' : 'מוצר חדש'; $('#pName').value = p.name; $('#pDesc').value = p.desc; $('#pGrams').value = p.grams; $('#pActive').checked = p.active; $('#pImage').value = p.image || ''; $('#pPrev').src = p.image || ''; $('#pPrev').hidden = !p.image; $('#pFile').value = ''; document.querySelectorAll('[name=pmode]').forEach(c => c.checked = (p.modes || ['fresh', 'frozen']).includes(c.value));
   $('#vRows').innerHTML = p.variants.map(vRow).join(''); $('#pErr').textContent = ''; $('#pDlg').showModal();
 }
 $('#addV').onclick = () => $('#vRows').insertAdjacentHTML('beforeend', vRow());
@@ -77,7 +84,12 @@ $('#vRows').onclick = e => e.target.dataset.rm !== undefined && e.target.closest
 $('#pForm').onsubmit = async e => {
   e.preventDefault();
   const variants = [...document.querySelectorAll('.vrow')].map(r => ({ label: r.children[0].value, price: r.children[1].value }));
-  try { await api(editing ? '/admin/products/' + editing : '/admin/products', { method: editing ? 'PUT' : 'POST', body: { name: $('#pName').value, desc: $('#pDesc').value, grams: $('#pGrams').value, active: $('#pActive').checked, variants, modes: [...document.querySelectorAll('[name=pmode]:checked')].map(c => c.value) } });
+  try { await api(editing ? '/admin/products/' + editing : '/admin/products', { method: editing ? 'PUT' : 'POST', body: { name: $('#pName').value, desc: $('#pDesc').value, grams: $('#pGrams').value, active: $('#pActive').checked, image: $('#pImage').value, variants, modes: [...document.querySelectorAll('[name=pmode]:checked')].map(c => c.value) } });
     $('#pDlg').close(); show(); } catch (er) { $('#pErr').textContent = er.message; }
 };
+$('#pFile').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const u = await pickImage(f); $('#pImage').value = u; $('#pPrev').src = u; $('#pPrev').hidden = false; } catch (er) { $('#pErr').textContent = er.message; } };
+$('#pClearImg').onclick = () => { $('#pImage').value = ''; $('#pPrev').hidden = true; $('#pFile').value = ''; };
+$('#view').addEventListener('change', async e => { if (e.target.id !== 'heroFile' || !e.target.files[0]) return;
+  try { const u = await pickImage(e.target.files[0]); await api('/admin/settings', { method: 'PUT', body: { heroImage: u } }); show(); } catch (er) { alert(er.message); } });
+$('#view').addEventListener('click', async e => { if (e.target.id === 'heroClear') { await api('/admin/settings', { method: 'PUT', body: { heroImage: '' } }); show(); } });
 boot();
