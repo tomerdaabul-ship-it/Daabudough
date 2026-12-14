@@ -52,9 +52,10 @@ async function pickImage(file) {
 async function products() {
   const { products: ps } = await api('/admin/products'); window._ps = ps; const hero = (await api('/menu')).settings?.heroImage || '';
   const st = (await api('/menu')).settings || {};
-  const SLOTS = [['heroImage', 'תמונת פתיחה', 'ליד הכותרת הראשית'], ['menuBg', 'רקע התפריט', 'מאחורי כרטיסי המוצרים'], ['howBg', 'רקע "איך מזמינים"', 'הפס הכהה'], ['footBg', 'רקע תחתית', 'בתחתית הדף'], ['bitQr', 'קוד QR של ביט', 'מוצג ללקוח לתשלום. צילום מסך של ה-QR מאפליקציית ביט']];
+  const SLOTS = [['heroImage', 'תמונת פתיחה', 'ליד הכותרת הראשית'], ['menuBg', 'רקע התפריט', 'מאחורי כרטיסי המוצרים'], ['howBg', 'רקע "איך מזמינים"', 'הפס הכהה'], ['footBg', 'רקע תחתית', 'בתחתית הדף']];
   const slots = SLOTS.map(([k, t, d]) => `<div class="slot"><div><b>${t}</b><br><small>${d}</small></div>${st[k] ? `<img src="${esc(st[k])}" alt="">` : '<div class="none">אין</div>'}<div class="acts"><input type="file" accept="image/*" data-slot="${k}" aria-label="${t}">${st[k] ? `<button class="btn small danger" data-clr="${k}">הסרה</button>` : ''}</div></div>`).join('');
-  $('#view').innerHTML = `<h3 style="margin-bottom:6px">תמונות האתר</h3><div style="margin-bottom:26px">${slots}</div>
+  $('#view').innerHTML = `<h3 style="margin-bottom:6px">קישורי תשלום</h3><form id="payForm" style="max-width:560px;margin-bottom:26px"><label for="sBit">קישור תשלום של ביט</label><input id="sBit" type="url" placeholder="https://www.bitpay.co.il/..." value="${esc(st.bitLink || '')}"><label for="sPbx">קישור תשלום של פייבוקס</label><input id="sPbx" type="url" placeholder="https://..." value="${esc(st.payboxLink || '')}"><p class="note">הלקוח ילחץ על הקישור אחרי ההזמנה ויעבור ישר לאפליקציה לתשלום.</p><button class="btn solid" style="margin-top:10px">שמירה</button> <span id="paySaved"></span></form>
+    <h3 style="margin-bottom:6px">תמונות האתר</h3><div style="margin-bottom:26px">${slots}</div>
     <h3 style="margin-bottom:10px">מוצרים</h3>
     <button class="btn solid" data-edit="">+ מוצר חדש</button><div class="tbl" style="margin-top:14px"><table><tr><th>שם</th><th>גדלים</th><th>מצב</th><th></th></tr>${ps.map(p => `<tr>
     <td>${p.image ? `<img class="thumb" src="${esc(p.image)}" alt="">` : ''}<b>${esc(p.name)}</b><br><small>${p.grams} גרם · ${(p.modes || ['fresh']).map(m => MODE[m]).join(' + ')}</small></td><td>${p.variants.map(v => `${esc(v.label)} ${money(v.price)}`).join('<br>')}</td>
@@ -95,6 +96,10 @@ $('#pForm').onsubmit = async e => {
 };
 $('#pFile').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const u = await pickImage(f); $('#pImage').value = u; $('#pPrev').src = u; $('#pPrev').hidden = false; } catch (er) { $('#pErr').textContent = er.message; } };
 $('#pClearImg').onclick = () => { $('#pImage').value = ''; $('#pPrev').hidden = true; $('#pFile').value = ''; };
+$('#view').addEventListener('submit', async e => {
+  if (e.target.id !== 'payForm') return; e.preventDefault();
+  try { await api('/admin/settings', { method: 'PUT', body: { bitLink: $('#sBit').value, payboxLink: $('#sPbx').value } }); $('#paySaved').textContent = 'נשמר ✓'; } catch (er) { alert(er.message); }
+});
 $('#view').addEventListener('change', async e => {
   const f = e.target.files?.[0]; if (!f) return; const d = e.target.dataset;
   try {

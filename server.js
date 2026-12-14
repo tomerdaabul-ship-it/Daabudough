@@ -113,7 +113,7 @@ async function api(req, res, url) {
   const user = authUser(req);
   const need = role => { if (!user) { send(res, 401, { error: 'יש להתחבר' }); return false; } if (role && user.role !== role) { send(res, 403, { error: 'אין הרשאה' }); return false; } return true; };
 
-  if (route === 'GET /api/menu') return send(res, 200, { products: db.products.filter(p => p.active), settings: db.settings, minDate: minDate(), maxDate: maxDate(), pay: { bitPhone: process.env.BIT_PHONE || '', payboxLink: process.env.PAYBOX_LINK || '', inviteRequired: !!process.env.INVITE_CODE } });
+  if (route === 'GET /api/menu') return send(res, 200, { products: db.products.filter(p => p.active), settings: db.settings, minDate: minDate(), maxDate: maxDate(), pay: { bitPhone: process.env.BIT_PHONE || '', bitLink: db.settings.bitLink || process.env.BIT_LINK || '', payboxLink: db.settings.payboxLink || process.env.PAYBOX_LINK || '', inviteRequired: !!process.env.INVITE_CODE } });
 
   const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? JSON.parse((await readBody(req)) || '{}') : {};
 
@@ -201,7 +201,8 @@ async function api(req, res, url) {
     return send(res, 201, { url: '/img/' + await saveImage(buf, m[1]) });
   }
   if (route === 'PUT /api/admin/settings') {
-    if (!need('admin')) return; for (const k of ['heroImage', 'menuBg', 'howBg', 'footBg', 'bitQr']) if (k in body) db.settings[k] = goodImg(body[k]); save(); return send(res, 200, { settings: db.settings });
+    if (!need('admin')) return; for (const k of ['heroImage', 'menuBg', 'howBg', 'footBg']) if (k in body) db.settings[k] = goodImg(body[k]);
+    for (const k of ['bitLink', 'payboxLink']) if (k in body) { const u = clean(body[k], 300); if (u && !/^https:\/\/[^\s]+$/.test(u)) return send(res, 400, { error: 'הקישור חייב להתחיל ב-https://' }); db.settings[k] = u; } save(); return send(res, 200, { settings: db.settings });
   }
 
   // ניהול משתמשים
