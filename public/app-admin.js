@@ -2,6 +2,8 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => n.toLocaleString('he-IL') + ' ₪';
 const STATUS = { new: 'התקבלה', preparing: 'בהכנה', ready: 'מוכנה', delivered: 'נמסרה', cancelled: 'בוטלה' };
+const MODE = { fresh: 'טרי', frozen: 'קפוא' };
+const fmtDay = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('he-IL', { weekday: 'short', day: 'numeric', month: 'numeric' }) : '-';
 const PAYST = { unpaid: 'ממתין לתשלום', claimed: 'הלקוח אומר ששילם', paid: 'שולם ✓', cash: 'מזומן' };
 const fmt = t => new Date(t).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' });
 const PAY = { bit: 'ביט', paybox: 'פייבוקס', cash: 'מזומן' };
@@ -31,9 +33,9 @@ async function orders() {
   $('#view').innerHTML = `<div class="stats"><div>${open.length}<small>הזמנות פתוחות</small></div><div>${unpaid.length}<small>ממתינות לתשלום/אישור</small></div>
     <div>${money(os.filter(o => o.payStatus === 'paid').reduce((s, o) => s + o.total, 0))}<small>שולם עד היום</small></div></div>
     <div class="tbl"><table><tr><th>הזמנה</th><th>לקוח</th><th>פריטים</th><th>סכום</th><th>תשלום</th><th>סטטוס</th></tr>${os.map(o => `<tr>
-      <td><b>${o.id}</b><br><small>הוזמן ${fmt(o.created)}</small></td>
+      <td><b>${o.id}</b><br><small>הוזמן ${fmt(o.created)}</small><br><b>אספקה ${fmtDay(o.deliveryDate)}</b></td>
       <td>${esc(o.name)}<br><small><a href="tel:${esc(o.phone)}">${esc(o.phone)}</a><br>${o.delivery ? 'משלוח: ' + esc(o.address) : 'איסוף'}</small>${o.notes ? `<br><small>הערה: ${esc(o.notes)}</small>` : ''}</td>
-      <td>${o.items.map(i => `${esc(i.name)} (${esc(i.variant)}) ×${i.qty}`).join('<br>')}</td>
+      <td>${o.items.map(i => `${esc(i.name)} ${MODE[i.mode] || ''} (${esc(i.variant)}) ×${i.qty}`).join('<br>')}</td>
       <td>${money(o.total)}</td>
       <td>${PAY[o.payment]}<br><b>${PAYST[o.payStatus]}</b>${o.claimedAt ? `<br><small>דווח ${fmt(o.claimedAt)}</small>` : ''}${o.paidAt ? `<br><small>אושר ${fmt(o.paidAt)}</small>` : ''}<br>
         ${o.payment === 'cash' ? '' : o.payStatus === 'paid' ? `<button class="btn small" data-ps="${o.id}" data-v="unpaid">ביטול אישור</button>` : `<button class="btn small solid" data-ps="${o.id}" data-v="paid">אשר תשלום</button>`}</td>
@@ -42,7 +44,7 @@ async function orders() {
 async function products() {
   const { products: ps } = await api('/admin/products'); window._ps = ps;
   $('#view').innerHTML = `<button class="btn solid" data-edit="">+ מוצר חדש</button><div class="tbl" style="margin-top:14px"><table><tr><th>שם</th><th>גדלים</th><th>מצב</th><th></th></tr>${ps.map(p => `<tr>
-    <td><b>${esc(p.name)}</b><br><small>${p.grams} גרם</small></td><td>${p.variants.map(v => `${esc(v.label)} ${money(v.price)}`).join('<br>')}</td>
+    <td><b>${esc(p.name)}</b><br><small>${p.grams} גרם · ${(p.modes || ['fresh']).map(m => MODE[m]).join(' + ')}</small></td><td>${p.variants.map(v => `${esc(v.label)} ${money(v.price)}`).join('<br>')}</td>
     <td>${p.active ? 'מוצג' : 'מוסתר'}</td><td><button class="btn small" data-edit="${p.id}">עריכה</button> <button class="btn small danger" data-del="${p.id}">מחיקה</button></td></tr>`).join('')}</table></div>`;
 }
 async function users() {
@@ -67,7 +69,7 @@ $('#view').addEventListener('change', async e => { if (e.target.dataset.st) { tr
 const vRow = (v = { label: '', price: '' }) => `<div class="vrow"><input placeholder="למשל: מגש 6" value="${esc(v.label)}" aria-label="שם גודל"><input type="number" min="0" placeholder="מחיר" value="${esc(v.price)}" aria-label="מחיר"><button type="button" class="btn small danger" data-rm aria-label="הסרה">×</button></div>`;
 function openProduct(id) {
   const p = window._ps.find(x => x.id === id) || { name: '', desc: '', grams: 250, active: true, variants: [{ label: '', price: '' }] }; editing = id || null;
-  $('#pTitle').textContent = id ? 'עריכת מוצר' : 'מוצר חדש'; $('#pName').value = p.name; $('#pDesc').value = p.desc; $('#pGrams').value = p.grams; $('#pActive').checked = p.active;
+  $('#pTitle').textContent = id ? 'עריכת מוצר' : 'מוצר חדש'; $('#pName').value = p.name; $('#pDesc').value = p.desc; $('#pGrams').value = p.grams; $('#pActive').checked = p.active; document.querySelectorAll('[name=pmode]').forEach(c => c.checked = (p.modes || ['fresh', 'frozen']).includes(c.value));
   $('#vRows').innerHTML = p.variants.map(vRow).join(''); $('#pErr').textContent = ''; $('#pDlg').showModal();
 }
 $('#addV').onclick = () => $('#vRows').insertAdjacentHTML('beforeend', vRow());
@@ -75,7 +77,7 @@ $('#vRows').onclick = e => e.target.dataset.rm !== undefined && e.target.closest
 $('#pForm').onsubmit = async e => {
   e.preventDefault();
   const variants = [...document.querySelectorAll('.vrow')].map(r => ({ label: r.children[0].value, price: r.children[1].value }));
-  try { await api(editing ? '/admin/products/' + editing : '/admin/products', { method: editing ? 'PUT' : 'POST', body: { name: $('#pName').value, desc: $('#pDesc').value, grams: $('#pGrams').value, active: $('#pActive').checked, variants } });
+  try { await api(editing ? '/admin/products/' + editing : '/admin/products', { method: editing ? 'PUT' : 'POST', body: { name: $('#pName').value, desc: $('#pDesc').value, grams: $('#pGrams').value, active: $('#pActive').checked, variants, modes: [...document.querySelectorAll('[name=pmode]:checked')].map(c => c.value) } });
     $('#pDlg').close(); show(); } catch (er) { $('#pErr').textContent = er.message; }
 };
 boot();

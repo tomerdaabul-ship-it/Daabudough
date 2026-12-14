@@ -46,6 +46,7 @@ async function loadDb() {
   await persist(db);
   return db;
 }
+function migrate(d) { d.products.forEach(p => { if (!p.modes) p.modes = p.id === 'frozen' ? ['frozen'] : ['fresh', 'frozen']; }); return d; }
 let writing = Promise.resolve();
 function persist(d) {
   if (!pool) return fs.writeFileSync(DB_FILE, JSON.stringify(d, null, 2));
@@ -63,6 +64,12 @@ const readBody = req => new Promise((ok, no) => { let b = ''; req.on('data', c =
 const pubUser = u => ({ id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, created: u.created, disabled: u.disabled });
 const authUser = req => { const t = (req.headers.authorization || '').replace('Bearer ', ''); const s = db.sessions[t]; const u = s && db.users.find(x => x.id === s); return u && !u.disabled ? u : null; };
 const clean = (s, n = 200) => String(s ?? '').trim().slice(0, n);
+// חלון הזמנה: אספקה לפחות LEAD_HOURS שעות מעכשיו, בשעת DELIVERY_HOUR (שעון ישראל)
+const LEAD_HOURS = Number(process.env.LEAD_HOURS) || 72, DELIVERY_HOUR = Number(process.env.DELIVERY_HOUR) || 8, MAX_DAYS = 45;
+const il = ts => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(ts).map(x => [x.type, x.value])); return { date: `${p.year}-${p.month}-${p.day}`, mins: +p.hour * 60 + +p.minute }; };
+function minDate(now = Date.now()) { const t = now + LEAD_HOURS * 3600e3, c = il(t); return c.mins <= DELIVERY_HOUR * 60 ? c.date : il(t + 24 * 3600e3).date; }
+function maxDate(now = Date.now()) { return il(now + MAX_DAYS * 86400e3).date; }
+const MODES = ['fresh', 'frozen'];
 const fails = {};
 const limited = req => { const k = req.socket.remoteAddress, f = fails[k]; return f && f.n >= 8 && Date.now() - f.t < 600000; };
 const bump = req => { const k = req.socket.remoteAddress; fails[k] = { n: (fails[k]?.n || 0) + 1, t: Date.now() }; };
@@ -75,7 +82,7 @@ async function api(req, res, url) {
   const user = authUser(req);
   const need = role => { if (!user) { send(res, 401, { error: 'יש להתחבר' }); return false; } if (role && user.role !== role) { send(res, 403, { error: 'אין הרשאה' }); return false; } return true; };
 
-  if (route === 'GET /api/menu') return send(res, 200, { products: db.products.filter(p => p.active), pay: { bitPhone: process.env.BIT_PHONE || '', payboxLink: process.env.PAYBOX_LINK || '', inviteRequired: !!process.env.INVITE_CODE } });
+  if (route === 'GET /api/menu') return send(res, 200, { products: db.products.filter(p => p.active), minDate: minDate(), maxDate: maxDate(), pay: { bitPhone: process.env.BIT_PHONE || '', payboxLink: process.env.PAYBOX_LINK || '', inviteRequired: !!process.env.INVITE_CODE } });
 
   const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? JSON.parse((await readBody(req)) || '{}') : {};
 
@@ -102,16 +109,20 @@ async function api(req, res, url) {
     const items = (Array.isArray(body.items) ? body.items : []).map(i => {
       const p = db.products.find(x => x.id === i.productId && x.active); const v = p && p.variants[i.variant];
       const qty = Math.max(1, Math.min(500, parseInt(i.qty) || 1));
-      return v && { productId: p.id, name: p.name, variant: v.label, price: v.price, qty };
+      const mode = (p?.modes || MODES).includes(i.mode) ? i.mode : null;
+      return v && mode && { productId: p.id, name: p.name, mode, variant: v.label, price: v.price, qty };
     }).filter(Boolean);
     if (!items.length) return send(res, 400, { error: 'הסל ריק' });
+    const deliveryDate = clean(body.deliveryDate, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate) || deliveryDate < minDate() || deliveryDate > maxDate())
+      return send(res, 400, { error: `ההזמנה צריכה להיות לפחות ${LEAD_HOURS} שעות מראש. התאריך הראשון האפשרי: ${minDate()}` });
     const method = ['bit', 'paybox', 'cash'].includes(body.payment) ? body.payment : 'cash';
     const delivery = body.delivery === 'delivery';
     const name = clean(body.name, 80), phone = clean(body.phone, 20), address = clean(body.address, 200);
     if (!name || !phone || (delivery && !address)) return send(res, 400, { error: 'נא למלא שם, טלפון וכתובת למשלוח' });
     const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0);
     const shipping = delivery && subtotal < 200 ? 25 : 0;
-    const order = { id: 'B' + String(db.orders.length + 1001), userId: user.id, name, phone, address: delivery ? address : '',
+    const order = { id: 'B' + String(db.orders.length + 1001), userId: user.id, deliveryDate, name, phone, address: delivery ? address : '',
       delivery, notes: clean(body.notes, 300), items, subtotal, shipping, total: subtotal + shipping, payment: method, payStatus: method === 'cash' ? 'cash' : 'unpaid', status: 'new', created: Date.now() };
     db.orders.push(order); save();
     return send(res, 201, { order });
@@ -141,7 +152,7 @@ async function api(req, res, url) {
     if (!need('admin')) return;
     const variants = (Array.isArray(body.variants) ? body.variants : []).map(v => ({ label: clean(v.label, 40), price: Math.max(0, Number(v.price) || 0) })).filter(v => v.label);
     if (!clean(body.name) || !variants.length) return send(res, 400, { error: 'שם ולפחות גודל אחד נדרשים' });
-    const fields = { name: clean(body.name, 60), desc: clean(body.desc, 300), grams: Number(body.grams) || 0, active: body.active !== false, variants };
+    const fields = { name: clean(body.name, 60), desc: clean(body.desc, 300), grams: Number(body.grams) || 0, active: body.active !== false, variants, modes: MODES.filter(m => (body.modes || []).includes(m)).length ? MODES.filter(m => body.modes.includes(m)) : ['fresh'] };
     if (req.method === 'POST') { const p = { id: uid(), ...fields }; db.products.push(p); save(); return send(res, 201, { product: p }); }
     const p = db.products.find(x => x.id === url.pathname.split('/').pop()); if (!p) return send(res, 404, { error: 'לא נמצא' });
     Object.assign(p, fields); save(); return send(res, 200, { product: p });
@@ -164,7 +175,7 @@ async function api(req, res, url) {
 }
 
 (async () => {
-  db = await loadDb();
+  db = migrate(await loadDb());
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {

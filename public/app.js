@@ -2,6 +2,8 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => n.toLocaleString('he-IL') + ' ₪';
 const STATUS = { new: 'התקבלה', preparing: 'בהכנה', ready: 'מוכנה', delivered: 'נמסרה', cancelled: 'בוטלה' };
+const MODE = { fresh: 'טרי', frozen: 'קפוא' };
+const fmtDay = d => new Date(d + 'T12:00:00').toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' });
 const PAYST = { unpaid: 'ממתין לתשלום', claimed: 'ממתין לאישור', paid: 'שולם', cash: 'מזומן' };
 const PAY = { bit: 'ביט', paybox: 'פייבוקס', cash: 'מזומן' };
 
@@ -13,10 +15,10 @@ async function api(path, opts = {}) {
 function toast(m) { const e = document.createElement('div'); e.className = 'toast'; e.textContent = m; document.body.append(e); setTimeout(() => e.remove(), 2800); }
 document.addEventListener('click', e => { if (e.target.matches('[data-close]')) e.target.closest('dialog').close(); });
 
-let products = [], payInfo = {}, cart = JSON.parse(localStorage.getItem('cart') || '[]'), user = null, authMode = 'login';
+let minDate = '', maxDate = '', products = [], payInfo = {}, cart = JSON.parse(localStorage.getItem('cart') || '[]'), user = null, authMode = 'login';
 
 async function init() {
-  const m = await api('/menu'); products = m.products; payInfo = m.pay;
+  const m = await api('/menu'); products = m.products; payInfo = m.pay; minDate = m.minDate; maxDate = m.maxDate;
   $('#regInvite').hidden = !payInfo.inviteRequired;
   renderMenu(); renderCart();
   if (localStorage.getItem('token')) { try { user = (await api('/me')).user; } catch { localStorage.removeItem('token'); } }
@@ -33,6 +35,7 @@ function renderMenu() {
       <div class="tray">${tray([3, 5, 2, 4, 6, 3][i % 6])}</div>
       <div class="grams">${p.grams}<small>גרם לכדור</small></div>
       <h3>${esc(p.name)}</h3><p>${esc(p.desc)}</p>
+      <div class="modes" role="radiogroup" aria-label="טרי או קפוא">${(p.modes || ['fresh']).map((m, k) => `<label><input type="radio" name="mode-${p.id}" value="${m}" ${k ? '' : 'checked'}><span>${MODE[m]}</span></label>`).join('')}</div>
       <div class="buy">
         <select data-sel="${p.id}" aria-label="גודל מארז">${p.variants.map((v, j) => `<option value="${j}">${esc(v.label)} · ${money(v.price)}</option>`).join('')}</select>
         <button class="btn" data-add="${p.id}">הוספה</button>
@@ -41,16 +44,16 @@ function renderMenu() {
 }
 $('#list').addEventListener('click', e => {
   const id = e.target.dataset.add; if (!id) return;
-  const variant = +$(`[data-sel="${id}"]`).value, ex = cart.find(c => c.productId === id && c.variant === variant);
-  ex ? ex.qty++ : cart.push({ productId: id, variant, qty: 1 }); saveCart(); toast('נוסף לסל');
+  const variant = +$(`[data-sel="${id}"]`).value, mode = document.querySelector(`[name="mode-${id}"]:checked`).value, ex = cart.find(c => c.productId === id && c.variant === variant && c.mode === mode);
+  ex ? ex.qty++ : cart.push({ productId: id, variant, mode, qty: 1 }); saveCart(); toast('נוסף לסל');
 });
-const lineOf = c => { const p = products.find(x => x.id === c.productId), v = p?.variants[c.variant]; return p && v ? { ...c, name: p.name, label: v.label, price: v.price } : null; };
+const lineOf = c => { const p = products.find(x => x.id === c.productId), v = p?.variants[c.variant]; return p && v && (p.modes || ['fresh']).includes(c.mode) ? { ...c, name: p.name, label: v.label, price: v.price } : null; };
 const lines = () => cart.map(lineOf).filter(Boolean);
 const sum = () => lines().reduce((s, l) => s + l.price * l.qty, 0);
 function saveCart() { cart = cart.filter(lineOf); localStorage.setItem('cart', JSON.stringify(cart)); renderCart(); }
 function renderCart() {
   const ls = lines(); $('#cartCount').textContent = ls.reduce((s, l) => s + l.qty, 0);
-  $('#cartLines').innerHTML = ls.length ? ls.map((l, i) => `<div class="line"><div><b>${esc(l.name)}</b><br><small>${esc(l.label)} · ${money(l.price)}</small></div>
+  $('#cartLines').innerHTML = ls.length ? ls.map((l, i) => `<div class="line"><div><b>${esc(l.name)}</b><br><small>${MODE[l.mode]} · ${esc(l.label)} · ${money(l.price)}</small></div>
     <div class="qty"><button data-q="${i}" data-d="-1" aria-label="פחות">−</button>${l.qty}<button data-q="${i}" data-d="1" aria-label="יותר">+</button></div></div>`).join('') : '<p class="note">הסל ריק. בחרו בצק מהתפריט.</p>';
   $('#cartTotal').textContent = money(sum()); $('#checkoutBtn').disabled = !ls.length;
 }
@@ -65,12 +68,12 @@ function updTotal() {
   $('#demoNote').textContent = pm === 'cash' ? '' : 'אחרי שליחת ההזמנה תקבל פרטים לתשלום ב' + PAY[pm] + '.';
   $('#oTotal').textContent = money(sum() + shipping()) + (shipping() ? ' (כולל משלוח)' : '');
 }
-$('#checkoutBtn').onclick = () => { $('#drawer').classList.remove('open'); if (!user) { setAuth('login'); $('#aErr').textContent = 'כדי להזמין צריך להתחבר או להירשם'; return $('#authDlg').showModal(); } if (user) { $('#oName').value ||= user.name; $('#oPhone').value ||= user.phone; } updTotal(); $('#checkout').showModal(); };
+$('#checkoutBtn').onclick = () => { $('#oDate').min = minDate; $('#oDate').max = maxDate; if ($('#oDate').value < minDate) $('#oDate').value = ''; $('#drawer').classList.remove('open'); if (!user) { setAuth('login'); $('#aErr').textContent = 'כדי להזמין צריך להתחבר או להירשם'; return $('#authDlg').showModal(); } if (user) { $('#oName').value ||= user.name; $('#oPhone').value ||= user.phone; } updTotal(); $('#checkout').showModal(); };
 $('#orderForm').addEventListener('change', updTotal);
 $('#orderForm').onsubmit = async e => {
   e.preventDefault(); $('#oErr').textContent = ''; $('#oSubmit').disabled = true;
   try {
-    const r = await api('/orders', { method: 'POST', body: { items: cart, name: $('#oName').value, phone: $('#oPhone').value, address: $('#oAddr').value, notes: $('#oNotes').value,
+    const r = await api('/orders', { method: 'POST', body: { items: cart, deliveryDate: $('#oDate').value, name: $('#oName').value, phone: $('#oPhone').value, address: $('#oAddr').value, notes: $('#oNotes').value,
       delivery: document.querySelector('[name=delivery]:checked').value, payment: document.querySelector('[name=payment]:checked').value } });
     cart = []; saveCart(); $('#checkout').close();
     showDone(r.order);
@@ -78,10 +81,11 @@ $('#orderForm').onsubmit = async e => {
 };
 function showDone(o) {
   $('#doneTitle').textContent = `הזמנה ${o.id} התקבלה`;
+  const when = `<br>אספקה: <b>${fmtDay(o.deliveryDate)}</b>`;
   const how = o.payment === 'bit' ? (payInfo.bitPhone ? `העבר ${money(o.total)} בביט למספר <b>${esc(payInfo.bitPhone)}</b>` : 'פרטי ביט יישלחו אליך')
     : o.payment === 'paybox' ? (payInfo.payboxLink ? `שלם ${money(o.total)} <a href="${esc(payInfo.payboxLink)}" target="_blank" rel="noopener"><b>בלינק של פייבוקס</b></a>` : 'פרטי פייבוקס יישלחו אליך')
     : `לתשלום במזומן: ${money(o.total)}`;
-  $('#doneText').innerHTML = how + (o.payment === 'cash' ? '' : `<br>בהערה כתוב את מספר ההזמנה <b>${o.id}</b>. אחרי התשלום לחץ "שילמתי" ואני אאשר.`);
+  $('#doneText').innerHTML = how + when + (o.payment === 'cash' ? '' : `<br>בהערה כתוב את מספר ההזמנה <b>${o.id}</b>. אחרי התשלום לחץ "שילמתי" ואני אאשר.`);
   $('#doneActions').innerHTML = o.payment === 'cash' ? '' : '<button class="btn solid" id="claimBtn">שילמתי</button>';
   const b = $('#claimBtn'); if (b) b.onclick = async () => { await api(`/orders/${o.id}/claim`, { method: 'POST' }); b.remove(); $('#doneText').textContent = 'תודה! ברגע שהתשלום יאושר ההזמנה תסומן כשולמה.'; };
   $('#doneDlg').showModal();
@@ -106,7 +110,7 @@ $('#authForm').onsubmit = async e => {
 };
 async function openOrders() {
   const { orders } = await api('/orders');
-  $('#myOrders').innerHTML = orders.length ? orders.map(o => `<div class="line"><div><b>${o.id}</b> · ${new Date(o.created).toLocaleDateString('he-IL')}<br><small>${o.items.map(i => `${esc(i.name)} ×${i.qty}`).join(', ')}</small></div>
+  $('#myOrders').innerHTML = orders.length ? orders.map(o => `<div class="line"><div><b>${o.id}</b> · אספקה ${fmtDay(o.deliveryDate)}<br><small>${o.items.map(i => `${esc(i.name)} (${MODE[i.mode]}) ×${i.qty}`).join(', ')}</small></div>
     <div style="text-align:end">${money(o.total)}<br><span class="badge s-${o.status}">${STATUS[o.status]}</span><br><small>${PAYST[o.payStatus]}</small></div></div>`).join('') : '<p class="note">עוד לא הזמנת.</p>';
   $('#ordersDlg').showModal();
 }
