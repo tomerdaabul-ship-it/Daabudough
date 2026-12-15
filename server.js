@@ -111,7 +111,79 @@ const purgeDrafts = () => { const n = db.orders.length; db.orders = db.orders.fi
 const fails = {};
 const limited = req => { const k = req.socket.remoteAddress, f = fails[k]; return f && f.n >= 8 && Date.now() - f.t < 600000; };
 const bump = req => { const k = req.socket.remoteAddress; fails[k] = { n: (fails[k]?.n || 0) + 1, t: Date.now() }; };
+// דוחות: הכנסה נספרת כששולם (paid) או מזומן. עלות נלקחת מהמחיר שנשמר בהזמנה בזמן ההזמנה
+const REVENUE_STATUSES = ['paid', 'cash'];
+function orderCost(o) { let cost = 0, unknown = 0; for (const i of o.items) { if (i.cost == null) unknown += i.qty; else cost += i.cost * i.qty; } return { cost, unknown }; }
+function buildStats() {
+  const today = il(Date.now()).date, month = today.slice(0, 7);
+  const days = {}, months = {}, customers = {};
+  const tot = { orders: 0, revenue: 0, cost: 0, unknownCostItems: 0, pendingClaims: 0, today: 0, month: 0 };
+  for (const o of db.orders) {
+    if (o.status === 'draft' || o.status === 'cancelled') continue;
+    if (o.payStatus === 'claimed') tot.pendingClaims++;
+    if (!REVENUE_STATUSES.includes(o.payStatus)) continue;
+    const { cost, unknown } = orderCost(o), date = il(o.paidAt || o.created).date, ym = date.slice(0, 7);
+    tot.orders++; tot.revenue += o.total; tot.cost += cost; tot.unknownCostItems += unknown;
+    if (date === today) tot.today += o.total;
+    if (ym === month) tot.month += o.total;
+    const d = days[date] ||= { date, orders: 0, revenue: 0, cost: 0 }; d.orders++; d.revenue += o.total; d.cost += cost;
+    const m = months[ym] ||= { month: ym, orders: 0, revenue: 0, cost: 0 }; m.orders++; m.revenue += o.total; m.cost += cost;
+    const c = customers[o.userId] ||= { userId: o.userId, name: o.name, phone: o.phone, orders: 0, revenue: 0 };
+    c.name = o.name; c.phone = o.phone; c.orders++; c.revenue += o.total;
+  }
+  return { totals: { ...tot, profit: tot.revenue - tot.cost },
+    days: Object.values(days).sort((a, b) => b.date.localeCompare(a.date)),
+    months: Object.values(months).sort((a, b) => b.month.localeCompare(a.month)),
+    customers: Object.values(customers).sort((a, b) => b.revenue - a.revenue) };
+}
 const STATUSES = ['new', 'preparing', 'ready', 'delivered', 'cancelled'];
+
+// כניסה חברתית (גוגל / פייסבוק / Apple): מוצא או יוצר משתמש לפי אימייל מאומת, ומחזיר טוקן
+async function socialUser(req, res, body, email, name) {
+  email = String(email).toLowerCase();
+  let u = db.users.find(x => x.email === email);
+  if (u && u.disabled) return send(res, 403, { error: 'החשבון חסום' });
+  if (!u) {
+    if (process.env.INVITE_CODE && clean(body.invite) !== process.env.INVITE_CODE) { if (clean(body.invite)) bump(req); return send(res, 403, { error: clean(body.invite) ? 'קוד הזמנה שגוי' : 'משתמש חדש: הכניסו קוד הזמנה ולחצו שוב על ההתחברות', needInvite: true }); }
+    u = { id: uid(), name: clean(name || email.split('@')[0], 80), email, phone: '', role: 'customer', pass: null, created: Date.now(), disabled: false };
+    db.users.push(u);
+  }
+  const t = crypto.randomBytes(24).toString('hex'); db.sessions[t] = u.id; save();
+  return send(res, 200, { token: t, user: pubUser(u) });
+}
+
+// Google: בודק את ה-ID token מול Google
+async function verifyGoogle(credential) {
+  try { const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(String(credential || ''))); const g = r.ok ? await r.json() : null;
+    if (!g || g.aud !== process.env.GOOGLE_CLIENT_ID || String(g.email_verified) !== 'true' || !g.email) return null; return { email: g.email, name: g.name }; } catch { return null; }
+}
+
+// Facebook: בודק שה-access token שייך לאפליקציה שלנו, ומביא אימייל ושם
+async function verifyFacebook(token) {
+  const app = process.env.FACEBOOK_APP_ID, sec = process.env.FACEBOOK_APP_SECRET; if (!app || !sec || !token) return null;
+  try {
+    const d = await (await fetch(`https://graph.facebook.com/debug_token?input_token=${encodeURIComponent(token)}&access_token=${encodeURIComponent(app + '|' + sec)}`)).json();
+    if (!d.data || !d.data.is_valid || String(d.data.app_id) !== String(app)) return null;
+    const me = await (await fetch(`https://graph.facebook.com/me?fields=id,name,email&access_token=${encodeURIComponent(token)}`)).json();
+    return me.email ? { email: me.email, name: me.name } : null;
+  } catch { return null; }
+}
+
+// Apple: בודק חתימה של ה-identity token מול המפתחות הציבוריים של Apple
+let appleKeys = null, appleKeysAt = 0;
+async function verifyApple(idToken) {
+  try {
+    const [h, p, sig] = String(idToken || '').split('.'); if (!sig) return null;
+    const header = JSON.parse(Buffer.from(h, 'base64url').toString());
+    if (!appleKeys || Date.now() - appleKeysAt > 86400000) { appleKeys = (await (await fetch('https://appleid.apple.com/auth/keys')).json()).keys; appleKeysAt = Date.now(); }
+    const jwk = appleKeys.find(k => k.kid === header.kid); if (!jwk || header.alg !== 'RS256') return null;
+    const ok = crypto.verify('RSA-SHA256', Buffer.from(h + '.' + p), crypto.createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(sig, 'base64url'));
+    if (!ok) return null;
+    const c = JSON.parse(Buffer.from(p, 'base64url').toString());
+    if (c.iss !== 'https://appleid.apple.com' || c.aud !== process.env.APPLE_CLIENT_ID || c.exp * 1000 < Date.now() || !c.email) return null;
+    return { email: c.email, name: null };
+  } catch { return null; }
+}
 
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
@@ -120,7 +192,7 @@ async function api(req, res, url) {
   const user = authUser(req);
   const need = role => { if (!user) { send(res, 401, { error: 'יש להתחבר' }); return false; } if (role && user.role !== role) { send(res, 403, { error: 'אין הרשאה' }); return false; } return true; };
 
-  if (route === 'GET /api/menu') return send(res, 200, { products: db.products.filter(p => p.active), settings: db.settings, minDate: minDate(), maxDate: maxDate(), pay: { bitPhone: process.env.BIT_PHONE || '', bitLink: db.settings.bitLink || process.env.BIT_LINK || '', payboxLink: db.settings.payboxLink || process.env.PAYBOX_LINK || '', inviteRequired: !!process.env.INVITE_CODE, googleClientId: process.env.GOOGLE_CLIENT_ID || '' } });
+  if (route === 'GET /api/menu') return send(res, 200, { products: db.products.filter(p => p.active), settings: db.settings, minDate: minDate(), maxDate: maxDate(), pay: { bitPhone: process.env.BIT_PHONE || '', bitLink: db.settings.bitLink || process.env.BIT_LINK || '', payboxLink: db.settings.payboxLink || process.env.PAYBOX_LINK || '', inviteRequired: !!process.env.INVITE_CODE, googleClientId: process.env.GOOGLE_CLIENT_ID || '', facebookAppId: process.env.FACEBOOK_APP_ID || '', appleClientId: process.env.APPLE_CLIENT_ID || '' } });
 
   const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? JSON.parse((await readBody(req)) || '{}') : {};
 
@@ -136,18 +208,24 @@ async function api(req, res, url) {
   if (route === 'POST /api/google') {
     if (!process.env.GOOGLE_CLIENT_ID) return send(res, 400, { error: 'התחברות עם גוגל לא מוגדרת' });
     if (limited(req)) return send(res, 429, { error: 'יותר מדי ניסיונות, נסו שוב בעוד כמה דקות' });
-    let g; try { const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(String(body.credential || ''))); g = r.ok ? await r.json() : null; } catch { g = null; }
-    if (!g || g.aud !== process.env.GOOGLE_CLIENT_ID || String(g.email_verified) !== 'true' || !g.email) { bump(req); return send(res, 401, { error: 'ההתחברות עם גוגל נכשלה' }); }
-    const email = String(g.email).toLowerCase();
-    let u = db.users.find(x => x.email === email);
-    if (u && u.disabled) return send(res, 403, { error: 'החשבון חסום' });
-    if (!u) {
-      if (process.env.INVITE_CODE && clean(body.invite) !== process.env.INVITE_CODE) { if (clean(body.invite)) bump(req); return send(res, 403, { error: clean(body.invite) ? 'קוד הזמנה שגוי' : 'משתמש חדש: הכניסו קוד הזמנה ולחצו שוב על גוגל', needInvite: true }); }
-      u = { id: uid(), name: clean(g.name || email.split('@')[0], 80), email, phone: '', role: 'customer', pass: null, created: Date.now(), disabled: false };
-      db.users.push(u);
-    }
-    const t = crypto.randomBytes(24).toString('hex'); db.sessions[t] = u.id; save();
-    return send(res, 200, { token: t, user: pubUser(u) });
+    const g = await verifyGoogle(body.credential);
+    if (!g) { bump(req); return send(res, 401, { error: 'ההתחברות עם גוגל נכשלה' }); }
+    return socialUser(req, res, body, g.email, g.name);
+  }
+  if (route === 'POST /api/facebook') {
+    if (!process.env.FACEBOOK_APP_ID) return send(res, 400, { error: 'התחברות עם פייסבוק לא מוגדרת' });
+    if (limited(req)) return send(res, 429, { error: 'יותר מדי ניסיונות, נסו שוב בעוד כמה דקות' });
+    const f = await verifyFacebook(body.accessToken);
+    if (!f) { bump(req); return send(res, 401, { error: 'ההתחברות עם פייסבוק נכשלה (ייתכן שלא אישרתם גישה לאימייל)' }); }
+    return socialUser(req, res, body, f.email, f.name);
+  }
+  if (route === 'POST /api/apple') {
+    if (!process.env.APPLE_CLIENT_ID) return send(res, 400, { error: 'התחברות עם Apple לא מוגדרת' });
+    if (limited(req)) return send(res, 429, { error: 'יותר מדי ניסיונות, נסו שוב בעוד כמה דקות' });
+    const a = await verifyApple(body.credential);
+    if (!a) { bump(req); return send(res, 401, { error: 'ההתחברות עם Apple נכשלה' }); }
+    // Apple שולחת את השם רק בהתחברות הראשונה, והלקוח מעביר אותו אם הגיע
+    return socialUser(req, res, body, a.email, clean(body.name || '', 80) || null);
   }
   if (route === 'POST /api/login') {
     if (limited(req)) return send(res, 429, { error: 'יותר מדי ניסיונות, נסו שוב בעוד כמה דקות' });
@@ -164,7 +242,7 @@ async function api(req, res, url) {
       const p = db.products.find(x => x.id === i.productId && x.active); const v = p && p.variants[i.variant];
       const qty = Math.max(1, Math.min(500, parseInt(i.qty) || 1));
       const mode = (p?.modes || MODES).includes(i.mode) ? i.mode : null;
-      return v && mode && { productId: p.id, name: p.name, mode, variant: v.label, price: v.price, qty };
+      return v && mode && { productId: p.id, name: p.name, mode, variant: v.label, price: v.price, cost: v.cost ?? null, qty };
     }).filter(Boolean);
     if (!items.length) return send(res, 400, { error: 'הסל ריק' });
     const deliveryDate = clean(body.deliveryDate, 10);
@@ -205,7 +283,7 @@ async function api(req, res, url) {
   if (route === 'GET /api/admin/products') return need('admin') && send(res, 200, { products: db.products });
   if (route === 'POST /api/admin/products' || (req.method === 'PUT' && /^\/api\/admin\/products\//.test(url.pathname))) {
     if (!need('admin')) return;
-    const variants = (Array.isArray(body.variants) ? body.variants : []).map(v => ({ label: clean(v.label, 40), price: Math.max(0, Number(v.price) || 0) })).filter(v => v.label);
+    const variants = (Array.isArray(body.variants) ? body.variants : []).map(v => ({ label: clean(v.label, 40), price: Math.max(0, Number(v.price) || 0), cost: v.cost === '' || v.cost == null ? null : Math.max(0, Number(v.cost) || 0) })).filter(v => v.label);
     if (!clean(body.name) || !variants.length) return send(res, 400, { error: 'שם ולפחות גודל אחד נדרשים' });
     const fields = { name: clean(body.name, 60), desc: clean(body.desc, 300), grams: Number(body.grams) || 0, active: body.active !== false, image: goodImg(body.image), variants, modes: MODES.filter(m => (body.modes || []).includes(m)).length ? MODES.filter(m => body.modes.includes(m)) : ['fresh'] };
     if (req.method === 'POST') { const p = { id: uid(), ...fields }; db.products.push(p); save(); return send(res, 201, { product: p }); }
@@ -228,6 +306,21 @@ async function api(req, res, url) {
     for (const k of ['bitLink', 'payboxLink']) if (k in body) { const u = clean(body[k], 300); if (u && !/^https:\/\/[^\s]+$/.test(u)) return send(res, 400, { error: 'הקישור חייב להתחיל ב-https://' }); db.settings[k] = u; } save(); return send(res, 200, { settings: db.settings });
   }
 
+  if (route === 'GET /api/admin/stats') return need('admin') && send(res, 200, buildStats());
+  if (route === 'GET /api/admin/orders.csv') {
+    if (!need('admin')) return;
+    const cell = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const head = ['מספר הזמנה', 'תאריך הזמנה', 'תאריך אספקה', 'שם', 'טלפון', 'כתובת', 'משלוח/איסוף', 'פריטים', 'משלוח (₪)', 'סכום כולל (₪)', 'עלות מזוהה (₪)', 'פריטים ללא עלות', 'אמצעי תשלום', 'סטטוס תשלום', 'סטטוס הזמנה'];
+    const PAYM = { bit: 'ביט', paybox: 'פייבוקס', cash: 'מזומן' };
+    const lines = db.orders.filter(o => o.status !== 'draft').sort((a, b) => a.created - b.created).map(o => {
+      const { cost, unknown } = orderCost(o);
+      return [o.id, il(o.created).date, o.deliveryDate, o.name, o.phone, o.address, o.delivery ? 'משלוח' : 'איסוף',
+        o.items.map(i => `${i.name} ${i.variant} x${i.qty}`).join(' | '), o.shipping, o.total, cost, unknown, PAYM[o.payment] || o.payment, o.payStatus, o.status].map(cell).join(',');
+    });
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="orders.csv"' });
+    return res.end('﻿' + [head.map(cell).join(','), ...lines].join('\r\n'));
+  }
+
   // ניהול משתמשים
   if (route === 'GET /api/admin/users') return need('admin') && send(res, 200, { users: db.users.map(u => ({ ...pubUser(u), orders: db.orders.filter(o => o.userId === u.id).length })) });
   const um = url.pathname.match(/^\/api\/admin\/users\/(\w+)$/);
@@ -237,6 +330,13 @@ async function api(req, res, url) {
     if (typeof body.disabled === 'boolean') u.disabled = body.disabled;
     if (['admin', 'customer'].includes(body.role)) u.role = body.role;
     save(); return send(res, 200, { user: pubUser(u) });
+  }
+  if (um && req.method === 'DELETE') {
+    if (!need('admin')) return; if (um[1] === user.id) return send(res, 400, { error: 'אי אפשר למחוק את עצמך' });
+    const u = db.users.find(x => x.id === um[1]); if (!u) return send(res, 404, { error: 'לא נמצא' });
+    db.users = db.users.filter(x => x.id !== u.id);
+    for (const t of Object.keys(db.sessions)) if (db.sessions[t] === u.id) delete db.sessions[t];
+    save(); return send(res, 200, { ok: true }); // ההזמנות נשמרות לצורך דוחות
   }
   send(res, 404, { error: 'לא נמצא' });
 }

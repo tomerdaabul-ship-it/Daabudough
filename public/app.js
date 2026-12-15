@@ -21,6 +21,8 @@ async function init() {
   const m = await api('/menu'); products = m.products; settings = m.settings || {}; payInfo = m.pay; minDate = m.minDate; maxDate = m.maxDate;
   $('#regInvite').hidden = !payInfo.inviteRequired;
   initGoogle();
+  initFacebook();
+  initApple();
   renderMenu(); renderCart();
   for (const [k, sel] of [['menuBg', '.menu-band'], ['howBg', '.how-band'], ['footBg', 'footer']]) if (settings[k]) { const el = document.querySelector(sel); el.classList.add('has-bg'); el.style.setProperty('--bg-img', `url(${settings[k]})`); }
   if (settings.heroImage) { const sc = document.querySelector('.scene'); sc.classList.add('photo'); sc.innerHTML = `<img src="${esc(settings.heroImage)}" alt="" fetchpriority="high"><div class="stamp"><div>72<small>שעות מראש</small></div></div>`; }
@@ -127,6 +129,42 @@ function initGoogle() {
     } catch (err) { $('#aErr').textContent = err.message; if (err.message.includes('קוד הזמנה')) $('#regInvite').hidden = false; }
   } });
   google.accounts.id.renderButton($('#gBtn'), { theme: 'outline', size: 'large', text: 'continue_with', locale: 'he', width: 280 });
+}
+// כניסה חברתית: שליחת הטוקן לשרת, ואותו טיפול בשגיאות כמו בגוגל
+async function socialLogin(path, body) {
+  try {
+    const r = await api(path, { method: 'POST', body: { ...body, invite: $('#aInvite').value } });
+    localStorage.setItem('token', r.token); user = r.user; $('#authDlg').close(); renderAuth(); toast('שלום ' + user.name);
+  } catch (err) { $('#aErr').textContent = err.message; if (err.message.includes('קוד הזמנה') || err.data?.needInvite) $('#regInvite').hidden = false; }
+}
+function initFacebook() {
+  if (!payInfo.facebookAppId) return;
+  $('#gWrap').hidden = false; $('#fBtn').hidden = false;
+  const boot = () => {
+    if (!window.FB) return setTimeout(boot, 400);
+    FB.init({ appId: payInfo.facebookAppId, cookie: false, xfbml: false, version: 'v21.0' });
+    $('#fBtn').onclick = () => FB.login(resp => {
+      if (resp.authResponse) socialLogin('/facebook', { accessToken: resp.authResponse.accessToken });
+      else $('#aErr').textContent = 'ההתחברות עם פייסבוק בוטלה';
+    }, { scope: 'email,public_profile' });
+  };
+  boot();
+}
+function initApple() {
+  if (!payInfo.appleClientId) return;
+  $('#gWrap').hidden = false; $('#aBtn').hidden = false;
+  const boot = () => {
+    if (!window.AppleID) return setTimeout(boot, 400);
+    AppleID.auth.init({ clientId: payInfo.appleClientId, scope: 'name email', redirectURI: location.origin, usePopup: true });
+    $('#aBtn').onclick = async () => {
+      try {
+        const r = await AppleID.auth.signIn();
+        const n = r.user?.name; // Apple שולחת את השם רק בהתחברות הראשונה
+        await socialLogin('/apple', { credential: r.authorization.id_token, name: n ? [n.firstName, n.lastName].filter(Boolean).join(' ') : '' });
+      } catch (err) { if (err?.error !== 'popup_closed_by_user') $('#aErr').textContent = 'ההתחברות עם Apple נכשלה'; }
+    };
+  };
+  boot();
 }
 $('#authSwitch').onclick = () => setAuth(authMode === 'login' ? 'register' : 'login');
 $('#authForm').onsubmit = async e => {

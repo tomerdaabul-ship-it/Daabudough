@@ -25,12 +25,12 @@ $('#loginForm').onsubmit = async e => {
   catch (er) { $('#err').textContent = er.message; }
 };
 document.querySelector('.tabs').onclick = e => { const t = e.target.dataset.tab; if (!t) return; tab = t; document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t)); show(); };
-const show = () => ({ orders, products, users }[tab])();
+const show = () => ({ orders, products, users, stats }[tab])();
 
 async function orders() {
   const { orders: os } = await api('/orders');
   const open = os.filter(o => !['delivered', 'cancelled'].includes(o.status)), unpaid = os.filter(o => ['unpaid', 'claimed'].includes(o.payStatus) && o.status !== 'cancelled');
-  $('#view').innerHTML = `<div class="stats"><div>${open.length}<small>הזמנות פתוחות</small></div><div>${unpaid.length}<small>ממתינות לתשלום/אישור</small></div>
+  $('#view').innerHTML = `<p style="margin-bottom:12px"><button class="btn small" data-csv="1">ייצוא כל ההזמנות (Excel / CSV)</button></p><div class="stats"><div>${open.length}<small>הזמנות פתוחות</small></div><div>${unpaid.length}<small>ממתינות לתשלום/אישור</small></div>
     <div>${money(os.filter(o => o.payStatus === 'paid').reduce((s, o) => s + o.total, 0))}<small>שולם עד היום</small></div></div>
     <div class="tbl"><table><tr><th>הזמנה</th><th>לקוח</th><th>פריטים</th><th>סכום</th><th>תשלום</th><th>סטטוס</th></tr>${os.map(o => `<tr data-oid="${o.id}"${o.id === new URLSearchParams(location.search).get('order') ? ' class="hl"' : ''}>
       <td><b>${o.id}</b><br><small>הוזמן ${fmt(o.created)}</small><br><b>אספקה ${fmtDay(o.deliveryDate)}</b></td>
@@ -66,21 +66,24 @@ async function users() {
   $('#view').innerHTML = `<div class="tbl"><table><tr><th>שם</th><th>קשר</th><th>הזמנות</th><th>תפקיד</th><th></th></tr>${us.map(u => `<tr>
     <td>${esc(u.name)}<br><small>נרשם ${new Date(u.created).toLocaleDateString('he-IL')}</small></td><td>${esc(u.email)}<br><small>${esc(u.phone)}</small></td><td>${u.orders}</td>
     <td>${u.role === 'admin' ? 'מנהל' : 'לקוח'}</td><td><button class="btn small" data-role="${u.id}" data-v="${u.role === 'admin' ? 'customer' : 'admin'}">${u.role === 'admin' ? 'הסר ניהול' : 'הפוך למנהל'}</button>
-    <button class="btn small ${u.disabled ? '' : 'danger'}" data-block="${u.id}" data-v="${!u.disabled}">${u.disabled ? 'שחרור' : 'חסימה'}</button></td></tr>`).join('')}</table></div>`;
+    <button class="btn small ${u.disabled ? '' : 'danger'}" data-block="${u.id}" data-v="${!u.disabled}">${u.disabled ? 'שחרור' : 'חסימה'}</button>
+    <button class="btn small danger" data-udel="${u.id}" data-name="${esc(u.name)}">מחיקה</button></td></tr>`).join('')}</table></div>`;
 }
 $('#view').addEventListener('click', async e => {
   const d = e.target.dataset; try {
     if (d.ps) await api('/orders/' + d.ps, { method: 'PATCH', body: { payStatus: d.v } });
     else if (d.role) await api('/admin/users/' + d.role, { method: 'PATCH', body: { role: d.v } });
     else if (d.block) await api('/admin/users/' + d.block, { method: 'PATCH', body: { disabled: d.v === 'true' } });
+    else if (d.udel) { if (confirm(`למחוק את ${d.name}? ההזמנות שלו יישמרו בדוחות, והחשבון לא יוכל להתחבר.`)) await api('/admin/users/' + d.udel, { method: 'DELETE' }); else return; }
     else if (d.del) { if (confirm('למחוק את המוצר?')) await api('/admin/products/' + d.del, { method: 'DELETE' }); else return; }
     else if (d.edit !== undefined) return openProduct(d.edit);
+    else if (d.csv) { const r = await fetch('/api/admin/orders.csv', { headers: { Authorization: 'Bearer ' + localStorage.getItem('token') } }); if (!r.ok) throw new Error('הייצוא נכשל'); const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'orders.csv'; a.click(); return; }
     else return; show();
   } catch (er) { alert(er.message); }
 });
 $('#view').addEventListener('change', async e => { if (e.target.dataset.st) { try { await api('/orders/' + e.target.dataset.st, { method: 'PATCH', body: { status: e.target.value } }); show(); } catch (er) { alert(er.message); } } });
 
-const vRow = (v = { label: '', price: '' }) => `<div class="vrow"><input placeholder="למשל: מגש 6" value="${esc(v.label)}" aria-label="שם גודל"><input type="number" min="0" placeholder="מחיר" value="${esc(v.price)}" aria-label="מחיר"><button type="button" class="btn small danger" data-rm aria-label="הסרה">×</button></div>`;
+const vRow = (v = { label: '', price: '', cost: '' }) => `<div class="vrow"><input placeholder="למשל: מגש 6" value="${esc(v.label)}" aria-label="שם גודל"><input type="number" min="0" placeholder="מחיר" value="${esc(v.price)}" aria-label="מחיר"><input type="number" min="0" placeholder="עלות" value="${esc(v.cost ?? '')}" aria-label="עלות"><button type="button" class="btn small danger" data-rm aria-label="הסרה">×</button></div>`;
 function openProduct(id) {
   const p = window._ps.find(x => x.id === id) || { name: '', desc: '', grams: 250, active: true, variants: [{ label: '', price: '' }] }; editing = id || null;
   $('#pTitle').textContent = id ? 'עריכת מוצר' : 'מוצר חדש'; $('#pName').value = p.name; $('#pDesc').value = p.desc; $('#pGrams').value = p.grams; $('#pActive').checked = p.active; $('#pImage').value = p.image || ''; $('#pPrev').src = p.image || ''; $('#pPrev').hidden = !p.image; $('#pFile').value = ''; document.querySelectorAll('[name=pmode]').forEach(c => c.checked = (p.modes || ['fresh', 'frozen']).includes(c.value));
@@ -90,7 +93,7 @@ $('#addV').onclick = () => $('#vRows').insertAdjacentHTML('beforeend', vRow());
 $('#vRows').onclick = e => e.target.dataset.rm !== undefined && e.target.closest('.vrow').remove();
 $('#pForm').onsubmit = async e => {
   e.preventDefault();
-  const variants = [...document.querySelectorAll('.vrow')].map(r => ({ label: r.children[0].value, price: r.children[1].value }));
+  const variants = [...document.querySelectorAll('.vrow')].map(r => ({ label: r.children[0].value, price: r.children[1].value, cost: r.children[2].value }));
   try { await api(editing ? '/admin/products/' + editing : '/admin/products', { method: editing ? 'PUT' : 'POST', body: { name: $('#pName').value, desc: $('#pDesc').value, grams: $('#pGrams').value, active: $('#pActive').checked, image: $('#pImage').value, variants, modes: [...document.querySelectorAll('[name=pmode]:checked')].map(c => c.value) } });
     $('#pDlg').close(); show(); } catch (er) { $('#pErr').textContent = er.message; }
 };
@@ -108,4 +111,28 @@ $('#view').addEventListener('change', async e => {
   } catch (er) { alert(er.message); }
 });
 $('#view').addEventListener('click', async e => { const k = e.target.dataset.clr; if (k) { await api('/admin/settings', { method: 'PUT', body: { [k]: '' } }); show(); } });
+async function stats() {
+  const { totals: t, days, months, customers } = await api('/admin/stats');
+  const unk = t.unknownCostItems ? `<br><small>${t.unknownCostItems} פריטים ללא עלות מוגדרת (הזמנות ישנות או מחיר עלות חסר)</small>` : '';
+  const row = (cols) => `<tr>${cols.map(c => `<td>${c}</td>`).join('')}</tr>`;
+  $('#view').innerHTML = `
+    <div class="stats">
+      <div>${money(t.today)}<small>הכנסות היום</small></div>
+      <div>${money(t.month)}<small>הכנסות החודש</small></div>
+      <div>${money(t.revenue)}<small>הכנסות כוללות</small></div>
+      <div>${money(t.cost)}<small>עלויות מוזהות${unk}</small></div>
+      <div>${money(t.profit)}<small>רווח (הכנסות פחות עלויות)</small></div>
+      <div>${t.orders}<small>הזמנות ששולמו</small></div>
+      <div>${t.pendingClaims}<small>ממתינות לאישור תשלום (לא נספרו)</small></div>
+    </div>
+    <h3 style="margin:18px 0 8px">לפי חודש</h3>
+    <div class="tbl"><table><tr><th>חודש</th><th>הזמנות</th><th>הכנסות</th><th>עלויות</th><th>רווח</th></tr>
+      ${months.map(m => row([m.month, m.orders, money(m.revenue), money(m.cost), money(m.revenue - m.cost)])).join('') || '<tr><td colspan=5>אין נתונים עדיין.</td></tr>'}</table></div>
+    <h3 style="margin:18px 0 8px">לפי יום</h3>
+    <div class="tbl"><table><tr><th>יום</th><th>הזמנות</th><th>הכנסות</th><th>עלויות</th><th>רווח</th></tr>
+      ${days.map(d => row([fmtDay(d.date), d.orders, money(d.revenue), money(d.cost), money(d.revenue - d.cost)])).join('') || '<tr><td colspan=5>אין נתונים עדיין.</td></tr>'}</table></div>
+    <h3 style="margin:18px 0 8px">לפי לקוח</h3>
+    <div class="tbl"><table><tr><th>לקוח</th><th>טלפון</th><th>הזמנות</th><th>סך הכנסות</th></tr>
+      ${customers.map(c => row([esc(c.name), esc(c.phone), c.orders, money(c.revenue)])).join('') || '<tr><td colspan=4>אין נתונים עדיין.</td></tr>'}</table></div>`;
+}
 boot();

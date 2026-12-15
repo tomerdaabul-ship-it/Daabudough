@@ -75,11 +75,13 @@
 </form></dialog>
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
+<script async defer crossorigin="anonymous" src="https://connect.facebook.net/he_IL/sdk.js"></script>
+<script src="https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js" async defer></script>
 <dialog id="authDlg"><form id="authForm">
   <h2 id="authTitle">התחברות</h2>
   <div id="regFields" hidden><label for="aName">שם</label><input id="aName"><label for="aPhone">טלפון</label><input id="aPhone" type="tel"></div>
   <div id="regInvite" hidden><label for="aInvite">קוד הזמנה</label><input id="aInvite"></div>
-  <div id="gWrap" hidden><div id="gBtn"></div><p class="note" style="text-align:center;margin:8px 0">או עם אימייל וסיסמה</p></div>
+  <div id="gWrap" hidden><div id="gBtn"></div><button type="button" class="btn" id="fBtn" hidden style="width:280px;margin:6px auto">המשך עם Facebook</button><button type="button" class="btn" id="aBtn" hidden style="width:280px;margin:6px auto">המשך עם Apple</button><p class="note" style="text-align:center;margin:8px 0">או עם אימייל וסיסמה</p></div>
   <label for="aEmail">אימייל</label><input id="aEmail" type="email" required>
   <label for="aPass">סיסמה</label><input id="aPass" type="password" required minlength="6">
   <div class="err" id="aErr" role="alert"></div>
