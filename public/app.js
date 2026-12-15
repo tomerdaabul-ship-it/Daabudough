@@ -20,6 +20,7 @@ let settings = {}, minDate = '', maxDate = '', products = [], payInfo = {}, cart
 async function init() {
   const m = await api('/menu'); products = m.products; settings = m.settings || {}; payInfo = m.pay; minDate = m.minDate; maxDate = m.maxDate;
   $('#regInvite').hidden = !payInfo.inviteRequired;
+  initGoogle();
   renderMenu(); renderCart();
   for (const [k, sel] of [['menuBg', '.menu-band'], ['howBg', '.how-band'], ['footBg', 'footer']]) if (settings[k]) { const el = document.querySelector(sel); el.classList.add('has-bg'); el.style.setProperty('--bg-img', `url(${settings[k]})`); }
   if (settings.heroImage) { const sc = document.querySelector('.scene'); sc.classList.add('photo'); sc.innerHTML = `<img src="${esc(settings.heroImage)}" alt="" fetchpriority="high"><div class="stamp"><div>72<small>שעות מראש</small></div></div>`; }
@@ -114,6 +115,18 @@ function renderAuth() {
 function setAuth(m) {
   authMode = m; $('#regFields').hidden = m === 'login'; $('#regInvite').hidden = m === 'login' || !payInfo.inviteRequired; $('#authTitle').textContent = m === 'login' ? 'התחברות' : 'הרשמה';
   $('#aSubmit').textContent = m === 'login' ? 'כניסה' : 'יצירת חשבון'; $('#authSwitch').textContent = m === 'login' ? 'אין לך חשבון? הרשמה' : 'כבר רשום? כניסה'; $('#aErr').textContent = '';
+}
+function initGoogle() {
+  if (!payInfo.googleClientId) return;
+  if (!window.google || !google.accounts) return setTimeout(initGoogle, 400);
+  $('#gWrap').hidden = false;
+  google.accounts.id.initialize({ client_id: payInfo.googleClientId, callback: async resp => {
+    try {
+      const r = await api('/google', { method: 'POST', body: { credential: resp.credential, invite: $('#aInvite').value } });
+      localStorage.setItem('token', r.token); user = r.user; $('#authDlg').close(); renderAuth(); toast('שלום ' + user.name);
+    } catch (err) { $('#aErr').textContent = err.message; if (err.message.includes('קוד הזמנה')) $('#regInvite').hidden = false; }
+  } });
+  google.accounts.id.renderButton($('#gBtn'), { theme: 'outline', size: 'large', text: 'continue_with', locale: 'he', width: 280 });
 }
 $('#authSwitch').onclick = () => setAuth(authMode === 'login' ? 'register' : 'login');
 $('#authForm').onsubmit = async e => {

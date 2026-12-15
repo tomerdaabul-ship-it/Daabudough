@@ -73,10 +73,12 @@
   <button class="link" type="button" data-close>ביטול</button>
 </form></dialog>
 
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <dialog id="authDlg"><form id="authForm">
   <h2 id="authTitle">התחברות</h2>
   <div id="regFields" hidden><label for="aName">שם</label><input id="aName"><label for="aPhone">טלפון</label><input id="aPhone" type="tel"></div>
   <div id="regInvite" hidden><label for="aInvite">קוד הזמנה</label><input id="aInvite"></div>
+  <div id="gWrap" hidden><div id="gBtn"></div><p class="note" style="text-align:center;margin:8px 0">או עם אימייל וסיסמה</p></div>
   <label for="aEmail">אימייל</label><input id="aEmail" type="email" required>
   <label for="aPass">סיסמה</label><input id="aPass" type="password" required minlength="6">
   <div class="err" id="aErr" role="alert"></div>

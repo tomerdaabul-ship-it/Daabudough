@@ -71,7 +71,7 @@ function persist(d) {
   return writing;
 }
 function hash(p) { const s = crypto.randomBytes(16).toString('hex'); return s + ':' + crypto.scryptSync(p, s, 32).toString('hex'); }
-function check(p, h) { const [s, k] = h.split(':'); const a = Buffer.from(k, 'hex'), b = crypto.scryptSync(p, s, 32); return a.length === b.length && crypto.timingSafeEqual(a, b); }
+function check(p, h) { if (!h) return false; const [s, k] = h.split(':'); const a = Buffer.from(k, 'hex'), b = crypto.scryptSync(p, s, 32); return a.length === b.length && crypto.timingSafeEqual(a, b); }
 let db;
 const save = () => persist(db);
 
@@ -120,7 +120,7 @@ async function api(req, res, url) {
   const user = authUser(req);
   const need = role => { if (!user) { send(res, 401, { error: 'יש להתחבר' }); return false; } if (role && user.role !== role) { send(res, 403, { error: 'אין הרשאה' }); return false; } return true; };
 
-  if (route === 'GET /api/menu') return send(res, 200, { products: db.products.filter(p => p.active), settings: db.settings, minDate: minDate(), maxDate: maxDate(), pay: { bitPhone: process.env.BIT_PHONE || '', bitLink: db.settings.bitLink || process.env.BIT_LINK || '', payboxLink: db.settings.payboxLink || process.env.PAYBOX_LINK || '', inviteRequired: !!process.env.INVITE_CODE } });
+  if (route === 'GET /api/menu') return send(res, 200, { products: db.products.filter(p => p.active), settings: db.settings, minDate: minDate(), maxDate: maxDate(), pay: { bitPhone: process.env.BIT_PHONE || '', bitLink: db.settings.bitLink || process.env.BIT_LINK || '', payboxLink: db.settings.payboxLink || process.env.PAYBOX_LINK || '', inviteRequired: !!process.env.INVITE_CODE, googleClientId: process.env.GOOGLE_CLIENT_ID || '' } });
 
   const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? JSON.parse((await readBody(req)) || '{}') : {};
 
@@ -132,6 +132,22 @@ async function api(req, res, url) {
     const u = { id: uid(), name, email, phone: clean(body.phone, 20), role: 'customer', pass: hash(body.password), created: Date.now(), disabled: false };
     db.users.push(u); const t = crypto.randomBytes(24).toString('hex'); db.sessions[t] = u.id; save();
     return send(res, 201, { token: t, user: pubUser(u) });
+  }
+  if (route === 'POST /api/google') {
+    if (!process.env.GOOGLE_CLIENT_ID) return send(res, 400, { error: 'התחברות עם גוגל לא מוגדרת' });
+    if (limited(req)) return send(res, 429, { error: 'יותר מדי ניסיונות, נסו שוב בעוד כמה דקות' });
+    let g; try { const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(String(body.credential || ''))); g = r.ok ? await r.json() : null; } catch { g = null; }
+    if (!g || g.aud !== process.env.GOOGLE_CLIENT_ID || String(g.email_verified) !== 'true' || !g.email) { bump(req); return send(res, 401, { error: 'ההתחברות עם גוגל נכשלה' }); }
+    const email = String(g.email).toLowerCase();
+    let u = db.users.find(x => x.email === email);
+    if (u && u.disabled) return send(res, 403, { error: 'החשבון חסום' });
+    if (!u) {
+      if (process.env.INVITE_CODE && clean(body.invite) !== process.env.INVITE_CODE) { if (clean(body.invite)) bump(req); return send(res, 403, { error: clean(body.invite) ? 'קוד הזמנה שגוי' : 'משתמש חדש: הכניסו קוד הזמנה ולחצו שוב על גוגל', needInvite: true }); }
+      u = { id: uid(), name: clean(g.name || email.split('@')[0], 80), email, phone: '', role: 'customer', pass: null, created: Date.now(), disabled: false };
+      db.users.push(u);
+    }
+    const t = crypto.randomBytes(24).toString('hex'); db.sessions[t] = u.id; save();
+    return send(res, 200, { token: t, user: pubUser(u) });
   }
   if (route === 'POST /api/login') {
     if (limited(req)) return send(res, 429, { error: 'יותר מדי ניסיונות, נסו שוב בעוד כמה דקות' });
