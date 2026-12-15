@@ -89,13 +89,26 @@ const MODES = ['fresh', 'frozen'];
 // התראות למנהל: אימייל (Resend) ווטסאפ (CallMeBot). כשלון בהתראה אף פעם לא חוסם הזמנה.
 const siteUrl = req => process.env.SITE_URL || `https://${req.headers.host}`;
 const htmlEsc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// שליחת מייל: Brevo (שולח = כתובת שאומתה ב-Brevo, בלי דומיין), או Resend אם הוגדר
+async function sendMail(to, subject, html) {
+  if (process.env.BREVO_API_KEY && process.env.MAIL_FROM_EMAIL) {
+    const r = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', accept: 'application/json', 'api-key': process.env.BREVO_API_KEY },
+      body: JSON.stringify({ sender: { name: process.env.MAIL_FROM_NAME || 'Pizza Dough', email: process.env.MAIL_FROM_EMAIL }, to: [{ email: to }], subject, htmlContent: html }) });
+    if (!r.ok) throw new Error('Brevo ' + r.status + ' ' + await r.text());
+    return;
+  }
+  if (process.env.RESEND_API_KEY) {
+    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.RESEND_API_KEY },
+      body: JSON.stringify({ from: process.env.MAIL_FROM || 'Pizza Dough <onboarding@resend.dev>', to: [to], subject, html }) });
+    if (!r.ok) throw new Error('Resend ' + r.status + ' ' + await r.text());
+  }
+}
 async function notify(subject, text, link) {
   const jobs = [];
-  if (process.env.RESEND_API_KEY && process.env.NOTIFY_EMAIL) jobs.push(fetch('https://api.resend.com/emails', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.RESEND_API_KEY },
-    body: JSON.stringify({ from: process.env.MAIL_FROM || 'Pizza Dough <onboarding@resend.dev>', to: [process.env.NOTIFY_EMAIL], subject,
-      html: `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px"><p>${htmlEsc(text).replace(/\n/g, '<br>')}</p><p><a href="${htmlEsc(link)}" style="background:#E40613;color:#fff;padding:10px 20px;text-decoration:none;border-radius:4px">פתיחת ההזמנה לאישור</a></p></div>` }) })
-    .then(r => r.ok || r.text().then(t => console.error('אימייל נכשל', r.status, t))));
+  if (process.env.NOTIFY_EMAIL) jobs.push(sendMail(process.env.NOTIFY_EMAIL, subject,
+    `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px"><p>${htmlEsc(text).replace(/\n/g, '<br>')}</p><p><a href="${htmlEsc(link)}" style="background:#E40613;color:#fff;padding:10px 20px;text-decoration:none;border-radius:4px">פתיחת ההזמנה לאישור</a></p></div>`)
+    .catch(e => console.error('אימייל נכשל', e.message)));
   if (process.env.WHATSAPP_PHONE && process.env.CALLMEBOT_KEY) jobs.push(fetch(`https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(process.env.WHATSAPP_PHONE)}&apikey=${encodeURIComponent(process.env.CALLMEBOT_KEY)}&text=${encodeURIComponent(subject + '\n' + text + '\n' + link)}`)
     .then(r => r.ok || console.error('וואטסאפ נכשל', r.status)));
   if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) jobs.push(fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
@@ -103,6 +116,18 @@ async function notify(subject, text, link) {
     body: JSON.stringify({ chat_id: process.env.TELEGRAM_CHAT_ID, text: subject + '\n' + text + '\n' + link }) })
     .then(r => r.ok || r.text().then(t => console.error('טלגרם נכשל', r.status, t))));
   await Promise.allSettled(jobs.map(j => j.catch(e => console.error('התראה נכשלה', e.message))));
+}
+// עדכון ללקוח במייל על כל שינוי בהזמנה (סטטוס או תשלום). כשל במייל לא חוסם את הפעולה
+const CUSTOMER_STATUS = { new: 'ההזמנה התקבלה', preparing: 'ההזמנה בהכנה', ready: 'ההזמנה מוכנה', delivered: 'ההזמנה נמסרה, תודה שהזמנתם!', cancelled: 'ההזמנה בוטלה' };
+const CUSTOMER_PAY = { unpaid: 'ממתין לתשלום', claimed: 'קיבלנו את דיווח התשלום שלכם, ממתין לאישור', paid: 'התשלום אושר', cash: 'תשלום במזומן בעת הקבלה' };
+async function notifyCustomer(o, what) {
+  if (!process.env.BREVO_API_KEY && !process.env.RESEND_API_KEY) return;
+  const u = db.users.find(x => x.id === o.userId); if (!u || !u.email) return;
+  const extra = o.status === 'cancelled' && o.payStatus === 'paid' ? '<p>אם שילמתם, ניצור איתכם קשר בנוגע להחזר.</p>' : '';
+  const html = `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px"><p>שלום ${htmlEsc(o.name)},</p>
+    <p>עדכון להזמנה <b>${htmlEsc(o.id)}</b>: <b>${htmlEsc(what)}</b></p>
+    <p>אספקה: ${htmlEsc(o.deliveryDate)} · ${o.delivery ? 'משלוח' : 'איסוף'}<br>${o.items.map(i => `${htmlEsc(i.name)} ${i.mode === 'frozen' ? 'קפוא' : 'טרי'} ${htmlEsc(i.variant)} x${i.qty}`).join('<br>')}<br>סה"כ ${o.total} ₪</p>${extra}</div>`;
+  await sendMail(u.email, `הזמנה ${o.id}: ${what}`, html);
 }
 const orderSummary = o => `${o.name} (${o.phone})\n${o.items.map(i => `${i.name} ${i.mode === 'frozen' ? 'קפוא' : 'טרי'} ${i.variant} x${i.qty}`).join(', ')}\nסה"כ ${o.total} ₪ · אספקה ${o.deliveryDate} · ${{ bit: 'ביט', paybox: 'פייבוקס', cash: 'מזומן' }[o.payment]}`;
 // הזמנה נשמרת כטיוטה (draft) עד שהלקוח מדווח ששילם. טיוטות ישנות נמחקות.
@@ -264,7 +289,7 @@ async function api(req, res, url) {
   if (claim && req.method === 'POST') {
     if (!need()) return; const o = db.orders.find(x => x.id === claim[1] && x.userId === user.id);
     if (!o) return send(res, 404, { error: 'לא נמצא' });
-    if (o.payStatus === 'unpaid' && !(o.status === 'draft' && Date.now() - o.created > DRAFT_TTL)) { o.payStatus = 'claimed'; o.status = 'new'; o.claimedAt = Date.now(); save(); notify(`הזמנה חדשה ${o.id}: תשלום ממתין לאישור`, orderSummary(o), `${siteUrl(req)}/admin.html?order=${o.id}`).catch(() => {}); }
+    if (o.payStatus === 'unpaid' && !(o.status === 'draft' && Date.now() - o.created > DRAFT_TTL)) { o.payStatus = 'claimed'; o.status = 'new'; o.claimedAt = Date.now(); save(); notifyCustomer(o, CUSTOMER_PAY.claimed).catch(e => console.error('מייל ללקוח נכשל', e.message)); notify(`הזמנה חדשה ${o.id}: תשלום ממתין לאישור`, orderSummary(o), `${siteUrl(req)}/admin.html?order=${o.id}`).catch(() => {}); }
     return send(res, 200, { order: o });
   }
   if (route === 'GET /api/orders') {
@@ -274,9 +299,15 @@ async function api(req, res, url) {
   const ord = url.pathname.match(/^\/api\/orders\/(\w+)$/);
   if (ord && req.method === 'PATCH') {
     if (!need('admin')) return; const o = db.orders.find(x => x.id === ord[1]); if (!o) return send(res, 404, { error: 'לא נמצא' });
+    const prevStatus = o.status, prevPay = o.payStatus;
     if (STATUSES.includes(body.status)) o.status = body.status;
     if (['unpaid', 'claimed', 'paid', 'cash'].includes(body.payStatus)) { o.payStatus = body.payStatus; o.paidAt = body.payStatus === 'paid' ? Date.now() : null; }
-    save(); return send(res, 200, { order: o });
+    save();
+    const changes = [];
+    if (o.status !== prevStatus) changes.push(CUSTOMER_STATUS[o.status]);
+    if (o.payStatus !== prevPay) changes.push(CUSTOMER_PAY[o.payStatus]);
+    if (changes.length && o.status !== 'draft') notifyCustomer(o, changes.join(' · ')).catch(e => console.error('מייל ללקוח נכשל', e.message));
+    return send(res, 200, { order: o });
   }
 
   // ניהול מוצרים

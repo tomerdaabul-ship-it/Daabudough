@@ -39,7 +39,8 @@ async function orders() {
       <td>${money(o.total)}</td>
       <td>${PAY[o.payment]}<br><b>${PAYST[o.payStatus]}</b>${o.claimedAt ? `<br><small>דווח ${fmt(o.claimedAt)}</small>` : ''}${o.paidAt ? `<br><small>אושר ${fmt(o.paidAt)}</small>` : ''}<br>
         ${o.payment === 'cash' ? '' : o.payStatus === 'paid' ? `<button class="btn small" data-ps="${o.id}" data-v="unpaid">ביטול אישור</button>` : `<button class="btn small solid" data-ps="${o.id}" data-v="paid">אשר תשלום והזמנה</button>`}</td>
-      <td><select data-st="${o.id}" aria-label="סטטוס">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${o.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan=6>אין הזמנות עדיין.</td></tr>'}</table></div>`;
+      <td><select data-st="${o.id}" aria-label="סטטוס">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${o.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        ${o.status === 'cancelled' ? `<br><button class="btn small" data-restore="${o.id}">שחזור ההזמנה</button>` : `<br><button class="btn small danger" data-cancel="${o.id}" data-paid="${o.payStatus === 'paid'}">ביטול הזמנה</button>`}</td></tr>`).join('') || '<tr><td colspan=6>אין הזמנות עדיין.</td></tr>'}</table></div>`;
   focusOrder();
 }
 function focusOrder() { const r = document.querySelector('tr.hl'); if (r) r.scrollIntoView({ block: 'center' }); }
@@ -76,6 +77,11 @@ $('#view').addEventListener('click', async e => {
     else if (d.block) await api('/admin/users/' + d.block, { method: 'PATCH', body: { disabled: d.v === 'true' } });
     else if (d.udel) { if (confirm(`למחוק את ${d.name}? ההזמנות שלו יישמרו בדוחות, והחשבון לא יוכל להתחבר.`)) await api('/admin/users/' + d.udel, { method: 'DELETE' }); else return; }
     else if (d.del) { if (confirm('למחוק את המוצר?')) await api('/admin/products/' + d.del, { method: 'DELETE' }); else return; }
+    else if (d.cancel) {
+      const msg = d.paid === 'true' ? 'ההזמנה כבר שולמה. הביטול לא מחזיר כסף אוטומטית, צריך להחזיר ללקוח ידנית. לבטל את ההזמנה?' : 'לבטל את ההזמנה? היא תיספר כבוטלה בדוחות.';
+      if (!confirm(msg)) return; await api('/orders/' + d.cancel, { method: 'PATCH', body: { status: 'cancelled' } });
+    }
+    else if (d.restore) { if (!confirm('לשחזר את ההזמנה לסטטוס "התקבלה"?')) return; await api('/orders/' + d.restore, { method: 'PATCH', body: { status: 'new' } }); }
     else if (d.edit !== undefined) return openProduct(d.edit);
     else if (d.csv) { const r = await fetch('/api/admin/orders.csv', { headers: { Authorization: 'Bearer ' + localStorage.getItem('token') } }); if (!r.ok) throw new Error('הייצוא נכשל'); const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'orders.csv'; a.click(); return; }
     else return; show();
